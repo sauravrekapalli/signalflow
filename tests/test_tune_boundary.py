@@ -1,0 +1,53 @@
+from pathlib import Path
+
+import pytest
+
+from signalflow.controllers import FixedPlan
+from signalflow.domain import ControllerName, DemandName, EvalSeed, NetworkLayout, TrainSeed
+from signalflow.evaluate import score_episode
+from signalflow.observe import delay_reward
+from signalflow.scenarios import scenario
+from signalflow.tune import TRAIN_TUNE_SEEDS, select_plan, train_mean_delay
+from signalflow.tuned_plans import tuned_plan
+
+
+def test_tuning_refuses_an_eval_seed_before_sumo_starts(tmp_path: Path) -> None:
+    spec = scenario(NetworkLayout.SINGLE, DemandName.BALANCED, horizon_s=30, insert_end_s=5)
+    with pytest.raises(TypeError):
+        train_mean_delay(FixedPlan(30, 30), spec, (EvalSeed(900_000_000),), tmp_path)  # type: ignore[arg-type]
+    assert list(tmp_path.iterdir()) == []
+    with pytest.raises(TypeError):
+        select_plan(spec, (FixedPlan(30, 30),), (EvalSeed(900_000_000),), tmp_path)  # type: ignore[arg-type]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_evaluation_refuses_a_training_seed_before_sumo_starts(tmp_path: Path) -> None:
+    spec = scenario(NetworkLayout.SINGLE, DemandName.BALANCED, horizon_s=30, insert_end_s=5)
+    with pytest.raises(TypeError):
+        score_episode(
+            ControllerName.MAX_PRESSURE,
+            spec,
+            TrainSeed(0),  # type: ignore[arg-type]
+            tmp_path,
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_tune_seeds_stay_in_the_training_range() -> None:
+    assert TRAIN_TUNE_SEEDS == (TrainSeed(0), TrainSeed(1), TrainSeed(2))
+
+
+def test_the_frozen_plans_are_the_search_winners() -> None:
+    single = scenario(NetworkLayout.SINGLE, DemandName.BALANCED)
+    rush = scenario(NetworkLayout.SINGLE, DemandName.RUSH_EW)
+    grid = scenario(NetworkLayout.GRID_2X2, DemandName.BALANCED)
+    grid_rush = scenario(NetworkLayout.GRID_2X2, DemandName.RUSH_EW)
+    assert tuned_plan(single) == FixedPlan(10, 10)
+    assert tuned_plan(rush) == FixedPlan(10, 22)
+    assert tuned_plan(grid) == FixedPlan(30, 30)
+    assert tuned_plan(grid_rush) == FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17)
+
+
+def test_delay_reward_is_the_drop_in_waiting_time() -> None:
+    assert delay_reward(10.0, 15.0) == -5.0
+    assert delay_reward(15.0, 10.0) == 5.0

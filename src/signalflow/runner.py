@@ -93,19 +93,31 @@ def inspect_network(layout: NetworkLayout, work_dir: Path) -> NetworkReport:
     )
 
 
-def run_episode(
+def open_episode(
     scenario: Scenario,
     seed: TrainSeed | EvalSeed,
     work_dir: Path,
-) -> tuple[Trip, ...]:
+) -> tuple[Path, Path, list[str]]:
+    """Write the network and routes and return the SUMO command.
+
+    The second path is tripinfo. The static runner and the controlled runner
+    both start here, so a difference in delay is the signal, not the demand.
+    """
+
     work_dir.mkdir(parents=True, exist_ok=True)
     net_path = build_network(scenario.layout, work_dir / "net.xml")
-    roads = corridors(net_path)
-    write_routes(roads, scenario.demand, seed, scenario.insert_end_s, work_dir / "routes.rou.xml")
+    routes_path = work_dir / "routes.rou.xml"
+    write_routes(
+        corridors(net_path),
+        scenario.demand,
+        seed,
+        scenario.insert_end_s,
+        routes_path,
+    )
     tripinfo_path = work_dir / "tripinfo.xml"
     command = _base_command(
         net_path,
-        work_dir / "routes.rou.xml",
+        routes_path,
         horizon_s=scenario.horizon_s,
         seed=seed.value,
     )
@@ -117,6 +129,17 @@ def run_episode(
             "true",
         ]
     )
+    return net_path, tripinfo_path, command
+
+
+def run_episode(
+    scenario: Scenario,
+    seed: TrainSeed | EvalSeed,
+    work_dir: Path,
+) -> tuple[Trip, ...]:
+    """Step SUMO without touching the signal. The network's program runs."""
+
+    _net_path, tripinfo_path, command = open_episode(scenario, seed, work_dir)
     with _traci_session(command, work_dir) as traci:
         while float(traci.simulation.getTime()) < scenario.horizon_s:
             traci.simulationStep()
