@@ -6,9 +6,8 @@ Actions pick the next green. Yellow, min green, and max green are applied by
 ``control=False`` does not touch the light. SUMO's static program runs, which
 is the Milestone 1 fixed-time baseline. Lane reads do not change the trips.
 
-This class rejects the 2x2. The multi-agent case is one of these observations
-per junction, plus neighbor queues, held by the runner's per-id controller
-loop. That wrapper is not built here.
+This class rejects the 2x2. The four-intersection case is ``GridEnv``: the
+same observation and the same delta reward at each junction.
 """
 
 from __future__ import annotations
@@ -65,10 +64,7 @@ class SignalEnv(gym.Env):
                 insert_end_s=OFFICIAL_INSERT_END_S,
             )
         if scenario.layout is not NetworkLayout.SINGLE:
-            raise ValueError(
-                "SignalEnv is one intersection. The 2x2 controllers already run per "
-                "junction in the episode runner; a multi-agent env would wrap that."
-            )
+            raise ValueError("SignalEnv is one intersection. The 2x2 is GridEnv.")
         if type(decision_interval_s) is not int or decision_interval_s < 1:
             raise ValueError("decision_interval_s must be a positive int")
         if demand_pool is not None:

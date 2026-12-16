@@ -25,6 +25,9 @@ _CONTROLLER_ORDER = {
     "random": 3,
     "ppo": 4,
     "ppo_scratch": 5,
+    "ppo_independent": 6,
+    "ppo_shared": 7,
+    "ppo_neighbors": 8,
 }
 
 _SPREAD_LABEL = {

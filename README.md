@@ -53,11 +53,13 @@ uv run signalflow-baselines
 
 The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 2. That search is not part of the test run. The frozen plans are in `src/signalflow/tuned_plans.py`.
 
-The full comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--algorithm scratch`) on both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores the baselines, the Stable-Baselines3 checkpoints already in `checkpoints/ppo`, and the new checkpoints on the five held-out seeds. CI runs a short smoke training instead of that script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and records why the balanced Stable-Baselines3 policy matched tuned fixed-time.
+The single-intersection comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--algorithm scratch`) on both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores the baselines, the Stable-Baselines3 checkpoints, and the scratch checkpoints on the five held-out seeds.
+
+The grid comparison is `scripts/run_m5_mac.sh`. It trains independent PPO, shared PPO, and shared PPO with neighbor queues on both 2x2 scenarios, three algorithm seeds, 49,152 steps, then scores the baselines and those three policies on the same five held-out seeds. CI runs short smoke trainings instead of either script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
 
 ## Results
 
-`results/heldout.md` in this tree is the Milestone 3.5 run. It has no `ppo_scratch` rows. After `scripts/run_m4_mac.sh`, that file, `results/records/`, and `results/figures/` include the from-scratch agent and the overlay of the two learning curves. Commit those files. Do not retype the numbers. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
+`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is written by `scripts/run_m5_mac.sh` and is not in the tree until that run. Commit the paths the script prints. Do not retype the numbers, and do not replace `results/heldout.md` with the grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
 
 ## Layout
 
@@ -71,13 +73,16 @@ The full comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--a
 | `src/signalflow/controllers.py` | Tuned plans, max-pressure, and random |
 | `src/signalflow/control.py` | Controlled episodes, one request per junction |
 | `src/signalflow/env.py` | The single-intersection Gymnasium environment |
+| `src/signalflow/grid_env.py` | The 2x2 environment, four agents, local delta reward |
 | `src/signalflow/tuned_plans.py` | Plans selected on the train seeds |
 | `src/signalflow/ppo_config.py` | Frozen PPO hyperparameters |
 | `src/signalflow/train.py` | Stable-Baselines3 PPO on train seeds |
 | `src/signalflow/ppo_scratch.py` | The same PPO, in plain PyTorch |
+| `src/signalflow/ppo_grid.py` | Independent, shared, and neighbor-queue PPO on the 2x2 |
 | `src/signalflow/harness.py` | Held-out evaluation and the JSON record |
 | `src/signalflow/cli.py` | Inspect, baselines, train, eval, and the report |
 | `scripts/run_m4_mac.sh` | Train `ppo_scratch`, then held-out eval against the baselines and SB3 |
+| `scripts/run_m5_mac.sh` | Train the three grid arms, then the grid held-out table |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

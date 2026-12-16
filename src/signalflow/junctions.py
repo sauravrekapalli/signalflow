@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from signalflow.domain import Direction, GreenPhase
+from signalflow.observe import APPROACH_ORDER
 from signalflow.scenarios import _sumolib, _travel_direction
 
 
@@ -83,6 +84,61 @@ def approach_lanes(net_path: Path, tls_id: str) -> tuple[ApproachLane, ...]:
     if not lengths:
         raise RuntimeError(f"{tls_id} has no incoming lanes")
     return tuple(ApproachLane(lane_id, lengths[lane_id]) for lane_id in sorted(lengths))
+
+
+def compass_approaches(net_path: Path, tls_id: str) -> tuple[ApproachLane, ...]:
+    """Incoming lanes in north, east, south, west order of travel.
+
+    One lane per direction. The same slot is the same movement at every
+    junction, which is what lets one policy run at all four corners.
+    """
+
+    net = _sumolib().net.readNet(str(net_path))
+    node = net.getNode(tls_id)
+    by_direction: dict[Direction, ApproachLane] = {}
+    for connection in node.getConnections():
+        lane = connection.getFromLane()
+        lane_id = lane.getID()
+        if lane_id.startswith(":"):
+            continue
+        direction = _travel_direction(lane.getEdge())
+        current = by_direction.get(direction)
+        if current is not None and current.lane_id != lane_id:
+            raise RuntimeError(f"{tls_id} has two {direction.value} approaches")
+        by_direction[direction] = ApproachLane(lane_id, float(lane.getLength()))
+    missing = [direction.value for direction in APPROACH_ORDER if direction not in by_direction]
+    if missing:
+        raise RuntimeError(f"{tls_id} is missing approaches: {', '.join(missing)}")
+    return tuple(by_direction[direction] for direction in APPROACH_ORDER)
+
+
+def neighbor_map(net_path: Path) -> dict[str, dict[Direction, str | None]]:
+    """Neighbor junction in each compass direction, or None at the fringe.
+
+    The direction is the way an outgoing edge travels. A0's northbound edge
+    ends at A1, so A1 is A0's north neighbor.
+    """
+
+    net = _sumolib().net.readNet(str(net_path))
+    found: dict[str, dict[Direction, str | None]] = {}
+    for node in net.getNodes():
+        if node.getType() != "traffic_light":
+            continue
+        reached: dict[Direction, str] = {}
+        for edge in node.getOutgoing():
+            dest = edge.getToNode()
+            if dest.getType() != "traffic_light":
+                continue
+            direction = _travel_direction(edge)
+            other = dest.getID()
+            previous = reached.get(direction)
+            if previous is not None and previous != other:
+                raise RuntimeError(f"{node.getID()} has two {direction.value} neighbors")
+            reached[direction] = other
+        found[node.getID()] = {direction: reached.get(direction) for direction in APPROACH_ORDER}
+    if not found:
+        raise RuntimeError(f"no traffic lights in {net_path}")
+    return found
 
 
 def read_pressure(

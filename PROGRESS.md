@@ -122,4 +122,8 @@ The M2 Pro run is the table now in `results/heldout.md`. Balanced PPO is still 7
 
 ## 2026-12-16, Milestone 4
 
-PPO is reimplemented in `ppo_scratch.py`. The hyperparameters are the Milestone 3 ones. On CartPole-v1, seed 0, 80,896 environment steps, the mean return over 20 deterministic episodes is 490.6. The training curve in `results/figures/cartpole-ppo-scratch.png` is the sampled return and is lower at the end than that evaluation. `scripts/run_m4_mac.sh` is the traffic run. This notebook does not invent the held-out `ppo_scratch` rows.
+PPO is reimplemented in `ppo_scratch.py`. The hyperparameters are the Milestone 3 ones. On CartPole-v1, seed 0, 80,896 environment steps, the mean return over 20 deterministic episodes is 490.6. The training curve in `results/figures/cartpole-ppo-scratch.png` is the sampled return and is lower at the end than that evaluation. `scripts/run_m4_mac.sh` is the traffic run. `results/heldout.md` is that run: balanced `ppo_scratch` is 7.525 s on every training seed, the same as `fixed_tuned` and the Stable-Baselines3 policy. Rush seeds are 8.343, 8.363, and 8.890, so the headline is 8.532 s (sample standard deviation 0.310) against `fixed_tuned` at 7.675 s. Mean p95 is 19.418 s against 20.658 s. No rush seed beat `fixed_tuned` on the mean.
+
+## 2026-12-16, Milestone 5
+
+The 2x2 environment controls all four lights. Each agent gets the local delta reward on its own incoming lanes. Independent PPO trains four policies. Shared PPO trains one policy on the four agents' transitions in one update. The neighbor arm is that shared policy plus each neighbor's queue, and nothing else. The step budget is 49,152 on every arm, from a Linux timing of one rollout, so the eighteen seeds fit the Mac. `scripts/run_m5_mac.sh` writes `results/heldout_grid.md`. This notebook does not invent that table. `results/heldout.md` stays the single-intersection table.
