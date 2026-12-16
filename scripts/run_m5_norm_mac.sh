@@ -5,11 +5,13 @@
 # code points SUMO_HOME at that wheel. Homebrew is not used.
 #
 # Six trainings: two grid scenarios, three arms (independent, shared,
-# neighbors). Two run at a time. Each one uses 5 environments, so the wave is
-# 10 SUMO processes. Seeds 0 through 4 run one after another inside a training.
-# A seed is skipped only when its sidecar records this 153600-step time-loss
-# run AND the return-std normalizer. The unnormalized time-loss checkpoints
-# do not match, so they are trained again.
+# neighbors). A wave runs one training per scenario, two at a time. Each
+# training uses 5 environments, so the wave is 10 SUMO processes. Seeds 0
+# through 4 run one after another inside a training. A seed is skipped only
+# when its sidecar records this 153600-step time-loss run AND the return-std
+# normalizer. The unnormalized time-loss checkpoints do not match, so they
+# are trained again. When one scenario in a wave is already finished, that
+# scenario's partner runs its remaining seeds two at a time.
 #
 # The trainer divides each reward by the running std of the discounted return
 # (clip 10, no mean subtraction) before the update. The env reward is still
@@ -79,55 +81,107 @@ seed_done() {
     && grep -q '"reward_norm": "return_std"' "${sidecar}"
 }
 
-train_arm() {
-  algorithm="$1"
-  scenario="$2"
-  case "${algorithm}" in
-    independent) kind="ppo_independent" ;;
-    shared) kind="ppo_shared" ;;
-    neighbors) kind="ppo_neighbors" ;;
+kind_for() {
+  case "$1" in
+    independent) echo ppo_independent ;;
+    shared) echo ppo_shared ;;
+    neighbors) echo ppo_neighbors ;;
     *)
-      echo "unknown arm ${algorithm}" >&2
+      echo "unknown arm $1" >&2
       exit 1
       ;;
   esac
+}
+
+train_one() {
+  algorithm="$1"
+  scenario="$2"
+  kind="$3"
+  seed="$4"
+  uv run signalflow-train \
+    --algorithm "${algorithm}" \
+    --scenario "${scenario}" \
+    --timesteps 153600 \
+    --reward time_loss \
+    --n-envs 5 \
+    --n-steps 1024 \
+    --batch-size 256 \
+    --seed "${seed}" \
+    --out-dir "checkpoints/${kind}/${scenario}"
+}
+
+# Prints the unfinished seeds on stdout. Skip lines go to stderr.
+unfinished_seeds() {
+  kind="$1"
+  scenario="$2"
   seed=0
+  found=""
   while [[ "${seed}" -le 4 ]]; do
     if seed_done "${kind}" "${scenario}" "${seed}"; then
-      echo "skip ${kind} ${scenario} seed ${seed}"
+      echo "skip ${kind} ${scenario} seed ${seed}" >&2
     else
-      uv run signalflow-train \
-        --algorithm "${algorithm}" \
-        --scenario "${scenario}" \
-        --timesteps 153600 \
-        --reward time_loss \
-        --n-envs 5 \
-        --n-steps 1024 \
-        --batch-size 256 \
-        --seed "${seed}" \
-        --out-dir "checkpoints/${kind}/${scenario}"
+      found="${found} ${seed}"
     fi
     seed=$((seed + 1))
   done
+  echo "${found# }"
 }
 
-train_arm independent grid_2x2-balanced &
-wave_a=$!
-train_arm independent grid_2x2-rush_ew &
-wave_b=$!
-wait_pids "${wave_a}" "${wave_b}"
+train_seeds() {
+  algorithm="$1"
+  scenario="$2"
+  kind="$3"
+  shift 3
+  for seed in "$@"; do
+    train_one "${algorithm}" "${scenario}" "${kind}" "${seed}"
+  done
+}
 
-train_arm shared grid_2x2-balanced &
-wave_a=$!
-train_arm shared grid_2x2-rush_ew &
-wave_b=$!
-wait_pids "${wave_a}" "${wave_b}"
+# Two seeds at a time. Used when the other scenario in the wave is done,
+# so one remaining scenario still fills 10 cores.
+pair_seeds() {
+  algorithm="$1"
+  scenario="$2"
+  kind="$3"
+  shift 3
+  while [[ "$#" -ge 2 ]]; do
+    train_one "${algorithm}" "${scenario}" "${kind}" "$1" &
+    first=$!
+    train_one "${algorithm}" "${scenario}" "${kind}" "$2" &
+    second=$!
+    wait_pids "${first}" "${second}"
+    shift 2
+  done
+  if [[ "$#" -eq 1 ]]; then
+    train_one "${algorithm}" "${scenario}" "${kind}" "$1"
+  fi
+}
 
-train_arm neighbors grid_2x2-balanced &
-wave_a=$!
-train_arm neighbors grid_2x2-rush_ew &
-wave_b=$!
-wait_pids "${wave_a}" "${wave_b}"
+run_wave() {
+  algorithm="$1"
+  kind=$(kind_for "${algorithm}")
+  balanced=$(unfinished_seeds "${kind}" grid_2x2-balanced)
+  rush=$(unfinished_seeds "${kind}" grid_2x2-rush_ew)
+  if [[ -n "${balanced}" && -n "${rush}" ]]; then
+    # shellcheck disable=SC2086
+    train_seeds "${algorithm}" grid_2x2-balanced "${kind}" ${balanced} &
+    first=$!
+    # shellcheck disable=SC2086
+    train_seeds "${algorithm}" grid_2x2-rush_ew "${kind}" ${rush} &
+    second=$!
+    wait_pids "${first}" "${second}"
+  elif [[ -n "${balanced}" ]]; then
+    # shellcheck disable=SC2086
+    pair_seeds "${algorithm}" grid_2x2-balanced "${kind}" ${balanced}
+  elif [[ -n "${rush}" ]]; then
+    # shellcheck disable=SC2086
+    pair_seeds "${algorithm}" grid_2x2-rush_ew "${kind}" ${rush}
+  fi
+}
+
+run_wave independent
+run_wave shared
+run_wave neighbors
 
 eval_one() {
   uv run signalflow-eval \

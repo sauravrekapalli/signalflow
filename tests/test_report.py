@@ -53,4 +53,5 @@ def test_norm_script_keeps_both_earlier_tables() -> None:
     assert "results/m5_norm.done" in text
     assert "tee results/heldout_grid.md" not in text
     assert "tee results/heldout_grid_timeloss.md" not in text
+    assert "two at a time" in text
     assert script.stat().st_mode & 0o111
