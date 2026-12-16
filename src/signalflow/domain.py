@@ -13,6 +13,13 @@ TRAIN_SEED_START = 0
 TRAIN_SEED_STOP = 1_000_000
 EVAL_SEED_START = 900_000_000
 
+# Yellow matches the static program written by netgenerate. Min and max green
+# are the safety bounds the environment enforces. A plan outside them cannot
+# be constructed.
+MIN_GREEN_S = 10
+MAX_GREEN_S = 60
+YELLOW_S = 4
+
 
 class NetworkLayout(Enum):
     SINGLE = "single"
@@ -35,6 +42,22 @@ class Direction(Enum):
 
 class ControllerName(Enum):
     FIXED_TIME = "fixed_time"
+    FIXED_TUNED = "fixed_tuned"
+    MAX_PRESSURE = "max_pressure"
+    RANDOM = "random"
+
+
+class GreenPhase(Enum):
+    """The two greens this network can show.
+
+    A four-phase signal would split through and left. These networks have one
+    lane on each approach and a permissive left, and every vehicle goes
+    straight. A protected left needs a second lane. Until then the only greens
+    are north-south and east-west, and this enum cannot name another one.
+    """
+
+    NS = "ns"
+    EW = "ew"
 
 
 class TripEnding(Enum):
@@ -208,3 +231,75 @@ class EpisodeResult:
                 f"throughput={self.throughput} unfinished={self.unfinished} "
                 f"teleports={self.teleports} removed={self.removed}"
             )
+
+
+@dataclass(frozen=True, slots=True)
+class Serving:
+    """Green is showing.
+
+    ``elapsed_s`` is how many seconds of this green have already been displayed.
+    The second about to be simulated is not included, so a green starts at 0.
+    """
+
+    phase: GreenPhase
+    elapsed_s: int
+
+    def __post_init__(self) -> None:
+        if type(self.elapsed_s) is not int:
+            raise TypeError("elapsed_s must be an int")
+        if not 0 <= self.elapsed_s < MAX_GREEN_S:
+            raise ValueError(f"elapsed_s must be in [0, {MAX_GREEN_S})")
+
+
+@dataclass(frozen=True, slots=True)
+class Changing:
+    """Yellow is showing, from ``origin`` toward ``destination``.
+
+    ``remaining_s`` counts the yellow seconds still to display, including the
+    current one. The two phases are different, so a yellow from a phase to
+    itself cannot be built.
+    """
+
+    origin: GreenPhase
+    destination: GreenPhase
+    remaining_s: int
+
+    def __post_init__(self) -> None:
+        if self.origin is self.destination:
+            raise ValueError("yellow connects two different greens")
+        if type(self.remaining_s) is not int:
+            raise TypeError("remaining_s must be an int")
+        if not 1 <= self.remaining_s <= YELLOW_S:
+            raise ValueError(f"remaining_s must be in [1, {YELLOW_S}]")
+
+
+SignalState = Serving | Changing
+
+
+@dataclass(frozen=True, slots=True)
+class SeedScore:
+    """One held-out episode. Delay is present only when every trip arrived.
+
+    An unfinished seed stays in the table as counts. It does not contribute a
+    mean. Averaging the seeds that happened to finish would hide the failure.
+    """
+
+    controller: ControllerName
+    scenario: Scenario
+    seed: EvalSeed
+    mean_time_loss_s: float | None
+    p95_time_loss_s: float | None
+    throughput: int
+    unfinished: int
+    teleports: int
+    removed: int
+
+    def __post_init__(self) -> None:
+        if type(self.seed) is not EvalSeed:
+            raise TypeError("SeedScore.seed must be an EvalSeed")
+        if (self.mean_time_loss_s is None) != (self.p95_time_loss_s is None):
+            raise ValueError("mean and p95 are recorded together")
+        if self.mean_time_loss_s is None:
+            return
+        if self.throughput <= 0 or self.unfinished != 0 or self.teleports != 0 or self.removed != 0:
+            raise ValueError("delay is recorded only for a complete episode")

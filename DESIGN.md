@@ -1,10 +1,12 @@
 # Design
 
-SignalFlow asks whether intersections that see their neighbors beat intersections that act alone. The score is per-vehicle delay in SUMO. Milestone 1 does not answer that question. It builds the part you have to trust before any learning result: the same demand for every controller, and a delay number that comes from finished trips.
+SignalFlow asks whether intersections that see their neighbors beat intersections that act alone, and whether either one beats a tuned baseline. The score is per-vehicle delay in SUMO. Milestone 2 still does not train a policy and does not answer the coordination question. It adds the baselines that comparison will use, and a single-intersection environment whose actions cannot skip yellow.
 
 ## Architecture
 
-Training and figures come later. The runner is the only thing that steps the simulator. A controller, when one exists, only maps observations to phase choices. The fixed-time program in this milestone is not a Python controller. The runner never calls `traci.trafficlight.setRedYellowGreenState`. SUMO keeps the static program written into the network.
+The runner is the only thing that steps the simulator for a recorded result. A controller maps the current second to the green it wants next. It does not emit a phase string. `signals.advance` turns that request into a legal light, including yellow.
+
+The untuned fixed-time baseline is still not a Python controller. `run_episode` never calls `traci.trafficlight.setRedYellowGreenState`. SUMO keeps the static program written into the network. Controlled episodes set that string every second. Setting it once is not enough: the built-in program would take the light back at the next phase boundary.
 
 ```mermaid
 flowchart TD
@@ -12,27 +14,26 @@ flowchart TD
   scn["Scenario builder"]
   runner["Episode runner"]
   sumo["SUMO via TraCI"]
-  ctrl["Controllers, later"]
-  env["SignalEnv, later"]
+  machine["signals.advance"]
+  ctrl["Fixed plan, max-pressure, random"]
+  env["SignalEnv, one intersection"]
   train["Trainer, later"]
-  evalRun["Evaluation"]
+  evalRun["Held-out evaluation"]
   metrics["Metrics from tripinfo"]
   viz["Figures, later"]
   cfg --> scn
-  cfg --> train
   scn --> runner
   runner --> sumo
-  ctrl -->|"actions, later"| runner
-  runner -->|"sim state, later"| env
-  env -->|"observations, later"| ctrl
+  ctrl -->|"requested green"| machine
+  machine -->|"legal phase string"| runner
+  env -->|"same machine"| machine
   train -->|"rollouts, later"| env
-  train -->|"checkpoints, later"| evalRun
   evalRun --> runner
   sumo -->|"tripinfo"| metrics
   metrics --> viz
 ```
 
-Milestone 1 is the path from scenario and seed, through the runner and SUMO, to tripinfo metrics. Evaluation here means `signalflow-fixed-time`. It refuses a training seed, runs the static program, and records an `EpisodeResult`.
+`signalflow-fixed-time` is the static program on one seed. `signalflow-baselines` is all four controllers on the five held-out seeds. Both refuse a training seed before SUMO starts.
 
 ## Domain types
 
@@ -44,7 +45,9 @@ The types live in `src/signalflow/domain.py`. Constructors are the only place th
 
 `TripEnding` is one of `arrived`, `unfinished`, `teleported`, or `removed`. A trip is exactly one of those. `EpisodeResult` can be built only when every trip arrived, throughput is positive, and the seed is an `EvalSeed`. An unfinished run raises `IncompleteEpisode` instead of becoming a row in the table.
 
-`SignalState` as a green-or-yellow union is specified for the later environment. It is not in this milestone, because nothing reads it yet. Putting an unused union in the package would not stop an illegal phase.
+`GreenPhase` is `ns` or `ew`. `Serving` is a green and how many seconds of it have already been shown. `Changing` is a yellow from one green to the other, with the yellow seconds still left. A yellow from a phase to itself cannot be constructed. `advance` is the only function that turns a request into the next second, so a caller cannot skip yellow by picking a different action.
+
+`SeedScore` is one held-out episode. The mean and the 95th percentile are present only when every trip arrived. An unfinished seed stays in the table as counts. It does not contribute a delay.
 
 ## Decisions
 
@@ -102,7 +105,7 @@ Demand is straight through only. Each fringe entrance is paired with the exit on
 
 ### Run a fixed program that is not tuned
 
-Every signal uses the same static plan. Offset is 0. Green is 30 s and yellow is 4 s, so the cycle is 68 s. North-south and east-west get the same green. Tuning the split and the offset is a later milestone. An untuned plan is a weak baseline on purpose until that work exists. Do not quote these delay numbers as a win over a tuned controller.
+Every signal uses the same static plan. Offset is 0. Green is 30 s and yellow is 4 s, so the cycle is 68 s. North-south and east-west get the same green. This is the `fixed_time` row. The searched plan is a different controller, `fixed_tuned`. Do not quote the static numbers as a win over the tuned plan. The comparison is in PROGRESS.md.
 
 The phase state is 12 characters. Each approach contributes right, straight, and left, in that order. On every junction in both networks, SUMO's connection list orders the approaches southbound, westbound, northbound, then eastbound.
 
@@ -119,13 +122,15 @@ SUMO still reports a phase of duration `D` at simulation time `D`, when the stat
 
 ### Keep the reward away from the metric
 
-There is no reward in this milestone. When a reward exists, it will be the training signal only. The table will still be filled from tripinfo after the episode. Grading a policy on the quantity it was optimized to increase is the failure this split is meant to prevent.
+The reward is a training signal. The table is still filled from tripinfo after the episode. Grading a policy on the quantity it was optimized to increase is the failure this split is meant to prevent.
+
+The reward is the negative change in accumulated waiting time on the intersection's incoming lanes: `r = -(W_t - W_{t-1})`, with `W` from `traci.lane.getWaitingTime`. A step that drains the queue is positive. `W` is not `timeLoss`. `delay_reward` in `observe.py` is that formula. The environment sets `W` at reset, so the first step is the change during that step and not the level of `W` itself.
 
 ### Pin SUMO in the lockfile
 
 `eclipse-sumo` 1.29.0 is the wheel. It was the current 1.29 release when this was installed, and `uv.lock` holds that exact version. The wheel's `sumo` package does not put `traci` on the default import path. `sumo_home.py` sets `SUMO_HOME` to that wheel and inserts `SUMO_HOME/tools` on `sys.path`. It overwrites `SUMO_HOME` even if the shell already has one, so a different SUMO on the machine cannot change a run.
 
-Gymnasium, PettingZoo, and Stable-Baselines3 are not dependencies. Nothing in this milestone calls them.
+Gymnasium 1.4.0 is a dependency, because `SignalEnv` is a `gymnasium.Env`. PettingZoo and Stable-Baselines3 are not. Nothing here trains a policy.
 
 ### Stamp each recorded row
 
@@ -146,6 +151,79 @@ The horizon is 3600 s. Departures stop at 3300 s. The last 300 s are there so th
 
 The grid has two incoming roads in each direction, so it generates about twice as many vehicles as the single intersection at the same probability.
 
+## Baselines
+
+Four controllers are scored on every official scenario. The demand, the horizon, and the tripinfo metric are the ones from Milestone 1.
+
+| Controller | What it does |
+| --- | --- |
+| `fixed_time` | The static 30 s / 4 s program. Python does not set the light. |
+| `fixed_tuned` | A green split, and on the grid a two-axis offset, chosen on train seeds. |
+| `max_pressure` | The green with the higher pressure. A tie keeps the current green. |
+| `random` | A seeded draw every second. Min green still holds, so it cannot flash. |
+
+`random` is a floor. It is not a proposal for a real signal. On the single intersection with balanced demand it is close to the short tuned cycle, because min green is 10 s and that is already the cycle the search picked. On rush demand, and on the rush grid, it is the worst of the four. The held-out table is the place to see that. It is not assumed.
+
+### Why max-pressure, not actuated
+
+An actuated controller needs detectors and a different signal type than the static program these networks are generated with. Max-pressure does not. It reads the same halting counts a later agent can see, and it is the standard strong baseline in this literature (Varaiya 2013, and the PressLight, MPLight, and RESCO comparisons). Actuated control can be added later behind the same `request` method. It is not required to have a baseline that is allowed to look at the queues.
+
+Pressure for a phase is the sum, over that phase's through movements, of upstream halting vehicles minus downstream halting vehicles. Right and left are not added. On this network they share the incoming lane, so counting them would triple one queue. `junctions.through_movements` builds the list from the network file. A through connection is north-south or east-west from the direction the approach travels. The normalized queue in the observation is a different number. Max-pressure uses the integer difference.
+
+The state machine still applies min green, max green, and yellow. Max-pressure can request a switch every second. It gets one only when the request is legal.
+
+### How the fixed plans were tuned
+
+The objective is the mean, across train seeds 0, 1, and 2, of each seed's mean `timeLoss`. A plan that leaves a vehicle unfinished is discarded. Eval seeds are rejected before a network is written. `tests/test_tune_boundary.py` checks that refusal. The search is `python -m signalflow.tune`. The test run does not repeat it. The winners are frozen in `tuned_plans.py`.
+
+Yellow stays 4 s, the same as the generated program. Each green has to lie in `[10, 60]`, which is also what the environment will enforce, so a tuned plan is a legal action sequence.
+
+The first grid was coarse. Where the winner sat on the edge of that grid, the grid was extended and the neighbors of the new winner were scored. The published plan is a local minimum of that search, not the first point that was tried.
+
+Single intersection, balanced. Greens in `{20, 30, 40, 50}` picked 20/20. Greens of 10, 12, and 15 were then scored. Delay fell as the cycle got shorter, on every train seed. 10/10 is the minimum the safety rule allows, so the search stops there. Train mean 7.506 s, against 13.339 s for 30/30.
+
+Single intersection, rush east-west. North-south greens in `{10, 20, 30}` and east-west greens in `{20, 30, 40, 50, 60}` picked 10/30. A finer pass over east-west greens 21 through 26 picked 10/22. 21 s and 23 s were both worse. Train mean 7.613 s, against 16.585 s for 30/30. North-south stays at the 10 s floor. Giving the light street more than 22 s started to cost more than it saved on these three seeds.
+
+Grid, balanced. The same split grid, then offsets. 30/30 with offset 0 won the splits (train mean 20.025 s). Shorter cycles were worse: 10/10 was 20.609 s and 15/15 was 30.748 s. Offsets of 0, plus or minus 13 s, plus or minus 14 s, and plus or minus half a cycle, on both axes, were all worse than offset 0 by about 3 s. One offset cannot start a green wave in both directions of a street. On balanced demand the two directions are equal, and the search kept offset 0.
+
+That plan is the static program. On all five held-out seeds the trips match `fixed_time` exactly, not only the rounded mean. The controlled 30/30 schedule and SUMO's own program moved the same vehicles.
+
+Grid, rush east-west. The split search picked 10/30 (train mean 16.940 s at offset 0, against 27.377 s for 30/30). Offsets were then searched on that split. East-west offset 0 beat a shift of 13 s or 14 s. The north-south offset landed at 17 s (train mean 12.830 s). 16 s and 18 s were both worse. 17 s is a little longer than the free-flow time on the internal edge, which is 185.6 m / 13.89 m/s = 13.4 s. Half a cycle, 24 s, was close (12.939 s) and worse. The wave is on the short green. The long east-west green is more than half the cycle, and a single east-west offset did not help.
+
+The offset parameterization is one number per axis, not four free offsets. Column B adds the east-west offset. Row 1 adds the north-south offset. `B1` adds both. A positive offset moves that junction's clock ahead, so its green starts earlier. A negative east-west offset delays column B, which is the direction an eastbound vehicle travels. The search tried both signs.
+
+### The single-intersection environment
+
+`SignalEnv` is a Gymnasium environment for the one-signal network. It rejects the 2x2. The grid controllers already run one request per junction id inside `control.py`. A later multi-agent environment can keep a `Serving` or `Changing` per junction, call `observation_vector` per junction, and append the neighbor queues. Those neighbor features are not in the vector yet. Building that wrapper now would be the coordination experiment, which is a later milestone.
+
+`control=False` does not set the light. The static program runs, lane reads and all. On seed 900000000 for one hour, that mode reproduces the Milestone 1 single-balanced result: throughput 1029, mean 12.704 s, 95th percentile 36.750 s. `tests/test_env.py` locks those numbers and, on a shorter episode, locks the parsed trips against `run_episode`.
+
+`control=True` is the learning interface. Action 0 requests north-south. Action 1 requests east-west. The environment calls `advance`, so the action is a wish, not a phase string. Yellow is inserted. A switch during the first 9 s of a green is ignored. At 60 s the other green is forced. A request during yellow does not abort the yellow. `tests/test_env.py` checks those sequences against the strings SUMO actually showed.
+
+A step is `decision_interval_s` simulated seconds, default 5. The machine still advances every second, so min green is counted in seconds and not in agent steps. The episode ends because the horizon is reached: `truncated` is true and `terminated` is false. The info dict then carries the trips `metrics.parse_tripinfo` read from the file SUMO wrote.
+
+The observation is 12 floats in `[0, 1]`, in this order:
+
+| Index | Value |
+| --- | --- |
+| 0, 1 | One-hot of the green. During yellow this is the green that just ended. |
+| 2 | 1 when a request to leave the green would be honored. During yellow this stays 1, and index 3 says the request waits. |
+| 3 | 1 during yellow. |
+| 4 to 7 | Vehicles on each incoming lane, divided by how many stopped cars fit, clipped to 1. Lane order is sorted lane id. |
+| 8 to 11 | Halting vehicles on those lanes, same scale. |
+
+Capacity is lane length divided by 7.5 m, the vehicle length plus the minimum gap from the route file. The four lanes on `A0` are `bottom0A0_0`, `left0A0_0`, `right0A0_0`, `top0A0_0`.
+
+`gymnasium.utils.env_checker.check_env` is run in the tests, with the render check skipped because the environment has no render mode. The Gymnasium seed only seeds `np_random`. The demand seed is `options["demand_seed"]`, a `TrainSeed` or an `EvalSeed`. When that option is absent, including when the checker calls `reset`, the demand seed is `TrainSeed(0)`.
+
+### Spread across seeds
+
+The held-out seeds are 900000000 through 900000004. For each controller and scenario the table reports the mean of the per-seed mean delay, the sample standard deviation of those five means (divisor n-1), and a two-sided 95% Student-t interval on that mean. The critical values are tabulated in `scoring.py` for n from 2 to 10, so the interval does not depend on SciPy. The same mean and sample deviation are reported for the per-seed 95th percentile and for throughput.
+
+The interval is across seeds. It is not a confidence interval for vehicles inside one run. Five seeds is a small sample. Where two intervals overlap, the table does not say one controller won.
+
+Throughput is the same for every controller inside a scenario. Every one of the 80 episodes finished every vehicle, so the count is the demand, and the throughput deviation is the deviation across seeds of that demand. Delay is where the controllers differ.
+
 ## What this milestone does not do
 
-It does not tune the green split or the offset. It does not implement actuated control or max-pressure. It does not build the Gymnasium environment, a reward, or PPO. It does not claim that coordination helps. Incident scenarios are out of scope until the later stretch goal.
+It does not build the multi-agent 2x2 environment or feed neighbor queues into the observation. It does not train PPO. It does not claim that coordination helps. The tuned plan is allowed to use a different split at each scenario, which is a time-of-day plan, not an online policy. Incident scenarios are still out of scope.

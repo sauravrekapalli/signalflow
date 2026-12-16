@@ -43,3 +43,65 @@ A 15 s episode on the single intersection leaves every departed vehicle unfinish
 ### What is not claimed
 
 These four rows do not show that a learned controller helps, and they do not show that coordination helps. The fixed plan was not tuned. One seed has no confidence interval.
+
+## 2026-12-16, Milestone 2
+
+Tuned fixed-time, max-pressure, and a seeded random controller, plus a single-intersection Gymnasium environment. No policy was trained. The command is:
+
+```bash
+uv run signalflow-baselines
+```
+
+Held-out seeds are 900000000, 900000001, 900000002, 900000003, and 900000004. The plans were chosen on train seeds 0, 1, and 2 only. Delay is the mean of the per-seed mean `timeLoss`. `std` is the sample standard deviation of those five means. The interval is a two-sided 95% Student-t interval on that mean. `tests/test_baselines.py` reruns the 80 episodes and locks the rounded values.
+
+Every episode finished every vehicle. Unfinished trips, teleports, and other removals are 0. Throughput is therefore the same for every controller in a scenario. Its deviation is the deviation of the demand across seeds, not a difference in who got served.
+
+| Scenario | Controller | Mean delay (s) | std | 95% CI | Mean p95 (s) | std p95 | Mean throughput | std throughput |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| single-balanced | fixed_time | 12.577 | 0.292 | 12.214 to 12.940 | 36.458 | 0.443 | 1057.2 | 32.081 |
+| single-balanced | fixed_tuned | 7.525 | 0.256 | 7.207 to 7.842 | 18.150 | 0.548 | 1057.2 | 32.081 |
+| single-balanced | max_pressure | 7.427 | 0.094 | 7.311 to 7.543 | 17.750 | 0.000 | 1057.2 | 32.081 |
+| single-balanced | random | 7.857 | 0.150 | 7.671 to 8.043 | 18.858 | 0.241 | 1057.2 | 32.081 |
+| single-rush_ew | fixed_time | 15.473 | 0.571 | 14.764 to 16.182 | 36.966 | 0.440 | 1582.4 | 35.508 |
+| single-rush_ew | fixed_tuned | 7.675 | 0.234 | 7.384 to 7.966 | 20.658 | 1.146 | 1582.4 | 35.508 |
+| single-rush_ew | max_pressure | 9.923 | 0.523 | 9.275 to 10.572 | 23.830 | 1.298 | 1582.4 | 35.508 |
+| single-rush_ew | random | 16.717 | 1.818 | 14.460 to 18.974 | 41.906 | 9.119 | 1582.4 | 35.508 |
+| grid_2x2-balanced | fixed_time | 19.672 | 0.321 | 19.273 to 20.071 | 37.614 | 0.188 | 2114.0 | 51.730 |
+| grid_2x2-balanced | fixed_tuned | 19.672 | 0.321 | 19.273 to 20.071 | 37.614 | 0.188 | 2114.0 | 51.730 |
+| grid_2x2-balanced | max_pressure | 14.661 | 0.230 | 14.375 to 14.946 | 31.182 | 0.550 | 2114.0 | 51.730 |
+| grid_2x2-balanced | random | 16.644 | 1.044 | 15.348 to 17.940 | 33.350 | 0.707 | 2114.0 | 51.730 |
+| grid_2x2-rush_ew | fixed_time | 26.875 | 0.660 | 26.056 to 27.694 | 49.234 | 1.371 | 3170.2 | 53.378 |
+| grid_2x2-rush_ew | fixed_tuned | 12.631 | 0.173 | 12.416 to 12.846 | 34.322 | 1.132 | 3170.2 | 53.378 |
+| grid_2x2-rush_ew | max_pressure | 21.616 | 2.061 | 19.058 to 24.174 | 45.598 | 4.587 | 3170.2 | 53.378 |
+| grid_2x2-rush_ew | random | 35.282 | 8.587 | 24.621 to 45.943 | 77.446 | 19.011 | 3170.2 | 53.378 |
+
+The one-seed Milestone 1 number for single-balanced on seed 900000000 is still 12.704 s. The 12.577 s above is the mean of five seeds. Those are different summaries of the same controller.
+
+### Plans the search kept
+
+Train means below are the objective, on seeds 0, 1, and 2. They are not the held-out numbers.
+
+| Scenario | Plan | Train mean (s) | Notes |
+| --- | --- | ---: | --- |
+| single-balanced | 10 s / 10 s | 7.506 | Shorter cycles won down to the 10 s minimum. 30/30 was 13.339. |
+| single-rush_ew | 10 s north-south, 22 s east-west | 7.613 | 21 s and 23 s of east-west green were worse. 30/30 was 16.585. |
+| grid_2x2-balanced | 30 s / 30 s, offset 0 | 20.025 | Every tried offset was worse by about 3 s. |
+| grid_2x2-rush_ew | 10 s / 30 s, north-south offset 17 s | 12.830 | Offset 0 on that split was 16.940. 30/30 was 27.377. East-west offset stayed 0. |
+
+On the balanced grid, `fixed_tuned` is that 30/30 offset-0 plan applied through TraCI. The parsed trips match `fixed_time` on all five held-out seeds.
+
+### What the held-out intervals support
+
+On both rush scenarios the tuned plan's interval sits below max-pressure, and max-pressure sits below the static program. On the rush grid, random sits above the static program, with a wide interval (std 8.587 s).
+
+On single-balanced, the static 30/30 program is the one that is worse. The tuned 10/10 plan, max-pressure, and random all land near 7.4 to 7.9 s, and those three intervals overlap. Min green is 10 s, so random cannot switch faster than the tuned cycle. That is why it is not a floor on this scenario.
+
+On the balanced grid, max-pressure's interval (14.375 to 14.946) sits below the static program (19.273 to 20.071). Random is between them and overlaps neither.
+
+### Environment checks
+
+`SignalEnv` with `control=False` on single-balanced, seed 900000000, one hour: throughput 1029, mean 12.704 s, 95th percentile 36.750 s. That is the Milestone 1 row. A 200 s episode matches `run_episode` trip for trip. `check_env` passes. A real SUMO episode shows 10 s of the current green before yellow, four seconds of yellow that a contrary action does not cancel, and a forced switch at 60 s.
+
+### What is not claimed
+
+No learned policy was trained. The environment does not yet pass neighbor queues to an agent. The tuned plan is a fixed schedule per scenario, not an online policy, and it was fit on three seeds. Five held-out seeds is a small sample. Where intervals overlap, this notebook does not call a winner.

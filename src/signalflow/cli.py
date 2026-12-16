@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from signalflow.domain import DemandName, EvalSeed, IncompleteEpisode, NetworkLayout
+from signalflow.evaluate import HELDOUT_SEEDS, iter_baseline_rows
 from signalflow.metrics import summarize
 from signalflow.runner import evaluate_fixed_time, inspect_network, run_episode
 from signalflow.scenarios import official_scenarios, scenario
@@ -47,6 +48,48 @@ def fixed_time(argv: list[str] | None = None) -> None:
         return
     args.work_dir.mkdir(parents=True, exist_ok=True)
     _fixed_time(seed, args.work_dir)
+
+
+def baselines(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Score fixed-time, tuned fixed-time, max-pressure, and random on the held-out seeds."
+        )
+    )
+    parser.add_argument("--work-dir", type=Path)
+    args = parser.parse_args(argv)
+    seeds = ", ".join(str(seed.value) for seed in HELDOUT_SEEDS)
+    print(f"seeds: {seeds}")
+    print(
+        "scenario controller complete mean_delay std_delay ci95_low ci95_high "
+        "mean_p95 std_p95 mean_throughput std_throughput unfinished teleports removed"
+    )
+    if args.work_dir is None:
+        with tempfile.TemporaryDirectory() as directory:
+            _baselines(Path(directory))
+        return
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    _baselines(args.work_dir)
+
+
+def _baselines(work_root: Path) -> None:
+    for row in iter_baseline_rows(official_scenarios(), HELDOUT_SEEDS, work_root):
+        print(
+            f"{row.scenario_name}"
+            f" {row.controller.value}"
+            f" {row.n_complete}/{row.n_seeds}"
+            f" {_fmt(row.mean_time_loss_s)}"
+            f" {_fmt(row.std_time_loss_s)}"
+            f" {_fmt(row.ci95_low_s)}"
+            f" {_fmt(row.ci95_high_s)}"
+            f" {_fmt(row.mean_p95_time_loss_s)}"
+            f" {_fmt(row.std_p95_time_loss_s)}"
+            f" {_fmt(row.mean_throughput)}"
+            f" {_fmt(row.std_throughput)}"
+            f" {row.unfinished}"
+            f" {row.teleports}"
+            f" {row.removed}"
+        )
 
 
 def _inspect(seed: EvalSeed, work_root: Path) -> None:

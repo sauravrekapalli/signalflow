@@ -1,0 +1,96 @@
+from pathlib import Path
+
+from signalflow.control import signal_trace
+from signalflow.controllers import (
+    FixedPlan,
+    FixedPlanController,
+    MaxPressureController,
+    RandomController,
+    choose_phase,
+)
+from signalflow.domain import GreenPhase, NetworkLayout, TrainSeed
+from signalflow.junctions import approach_lanes, through_movements
+from signalflow.scenarios import build_network
+from signalflow.signals import schedule
+
+_NS = GreenPhase.NS
+_EW = GreenPhase.EW
+
+
+def test_max_pressure_keeps_the_current_phase_on_a_tie() -> None:
+    tied = {_NS: 4, _EW: 4}
+    assert choose_phase(_NS, tied) is _NS
+    assert choose_phase(_EW, tied) is _EW
+    assert choose_phase(_NS, {_NS: 1, _EW: 2}) is _EW
+    assert choose_phase(_EW, {_NS: 5, _EW: 3}) is _NS
+
+
+def test_random_requests_follow_the_seed() -> None:
+    from signalflow.domain import Serving
+
+    state = Serving(_NS, 0)
+    first = RandomController(TrainSeed(1))
+    second = RandomController(TrainSeed(1))
+    other = RandomController(TrainSeed(2))
+    drawn = [first.request(t, "A0", state, {}) for t in range(30)]
+    assert drawn == [second.request(t, "A0", state, {}) for t in range(30)]
+    assert drawn != [other.request(t, "A0", state, {}) for t in range(30)]
+
+
+def test_random_rejects_a_raw_int() -> None:
+    import pytest
+
+    with pytest.raises(TypeError):
+        RandomController(1)  # type: ignore[arg-type]
+
+
+def test_offsets_are_one_per_axis() -> None:
+    plan = FixedPlan(30, 30, ew_offset_s=-13, ns_offset_s=14)
+    assert plan.offset_for("A0") == 0
+    assert plan.offset_for("B0") == -13
+    assert plan.offset_for("A1") == 14
+    assert plan.offset_for("B1") == 1
+
+
+def test_through_movements_are_two_per_phase(tmp_path: Path) -> None:
+    for layout, count in ((NetworkLayout.SINGLE, 1), (NetworkLayout.GRID_2X2, 4)):
+        net = build_network(layout, tmp_path / layout.value / "net.xml")
+        movements = through_movements(net)
+        assert len(movements) == count
+        for tls_id, phases in movements.items():
+            assert set(phases) == {_NS, _EW}
+            lanes = approach_lanes(net, tls_id)
+            assert len(lanes) == 4
+            for _phase, moves in phases.items():
+                assert len(moves) == 2
+                assert len({move.incoming for move in moves}) == 2
+
+
+def test_the_runner_shows_the_schedule_including_yellow(tmp_path: Path) -> None:
+    plan = FixedPlan(10, 10)
+    shown = signal_trace(
+        FixedPlanController(plan),
+        NetworkLayout.SINGLE,
+        plan.cycle_s,
+        tmp_path / "single",
+    )
+    assert shown["A0"] == schedule(10, 10, 0, plan.cycle_s)
+
+
+def test_grid_offsets_show_up_on_the_live_signals(tmp_path: Path) -> None:
+    plan = FixedPlan(10, 12, ew_offset_s=-13, ns_offset_s=14)
+    seconds = 40
+    shown = signal_trace(
+        FixedPlanController(plan),
+        NetworkLayout.GRID_2X2,
+        seconds,
+        tmp_path / "grid",
+    )
+    for tls_id in ("A0", "A1", "B0", "B1"):
+        assert shown[tls_id] == schedule(10, 12, plan.offset_for(tls_id), seconds)
+
+
+def test_max_pressure_starts_on_north_south() -> None:
+    controller = MaxPressureController()
+    assert controller.initial_state("A0").phase is _NS
+    assert controller.name.value == "max_pressure"

@@ -1,0 +1,184 @@
+"""Fixed plans, max-pressure, and a seeded random policy.
+
+Each controller answers one question per simulated second: which green should
+this junction be moving toward. The state machine in ``signals.advance`` turns
+that answer into a legal light. Controllers do not emit yellow or a raw phase
+string.
+
+The runner calls ``request`` once per junction per second, junctions in sorted
+id order. Random draws depend on that order.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Protocol
+
+from signalflow.domain import (
+    MAX_GREEN_S,
+    MIN_GREEN_S,
+    YELLOW_S,
+    ControllerName,
+    EvalSeed,
+    GreenPhase,
+    Serving,
+    SignalState,
+    TrainSeed,
+)
+from signalflow.signals import scheduled_request, state_at
+
+
+class SignalController(Protocol):
+    name: ControllerName
+    reads_pressure: bool
+
+    def initial_state(self, tls_id: str) -> SignalState: ...
+
+    def request(
+        self,
+        time_s: int,
+        tls_id: str,
+        state: SignalState,
+        pressure: Mapping[GreenPhase, int],
+    ) -> GreenPhase: ...
+
+
+@dataclass(frozen=True, slots=True)
+class FixedPlan:
+    """One green split and a two-axis offset.
+
+    ``ew_offset_s`` advances column B. ``ns_offset_s`` advances row 1.
+    ``B1`` gets the sum. Positive means that junction's clock is ahead, so
+    its green starts earlier. An eastbound wave delays column B, which is a
+    negative east-west offset. The cycle length is the two greens plus two
+    yellows. It is not a separate knob.
+    """
+
+    ns_green_s: int
+    ew_green_s: int
+    ew_offset_s: int = 0
+    ns_offset_s: int = 0
+
+    def __post_init__(self) -> None:
+        for name in ("ns_green_s", "ew_green_s", "ew_offset_s", "ns_offset_s"):
+            if type(getattr(self, name)) is not int:
+                raise TypeError(f"{name} must be an int")
+        for name in ("ns_green_s", "ew_green_s"):
+            value = getattr(self, name)
+            if not MIN_GREEN_S <= value <= MAX_GREEN_S:
+                raise ValueError(f"{name} must be in [{MIN_GREEN_S}, {MAX_GREEN_S}]")
+
+    @property
+    def cycle_s(self) -> int:
+        return self.ns_green_s + self.ew_green_s + 2 * YELLOW_S
+
+    def offset_for(self, tls_id: str) -> int:
+        if len(tls_id) < 2 or not tls_id[0].isalpha() or not tls_id[1:].isdigit():
+            raise ValueError(f"unexpected traffic light id {tls_id}")
+        offset = 0
+        if tls_id[0] != "A":
+            offset += self.ew_offset_s
+        if int(tls_id[1:]) != 0:
+            offset += self.ns_offset_s
+        return offset
+
+
+class FixedPlanController:
+    """Play ``plan`` at every junction. Offsets differ. The split does not."""
+
+    name = ControllerName.FIXED_TUNED
+    reads_pressure = False
+
+    def __init__(self, plan: FixedPlan) -> None:
+        self.plan = plan
+
+    def initial_state(self, tls_id: str) -> SignalState:
+        return state_at(self.plan.offset_for(tls_id), self.plan.ns_green_s, self.plan.ew_green_s)
+
+    def request(
+        self,
+        time_s: int,
+        tls_id: str,
+        state: SignalState,
+        pressure: Mapping[GreenPhase, int],
+    ) -> GreenPhase:
+        del state, pressure
+        return scheduled_request(
+            time_s + self.plan.offset_for(tls_id),
+            self.plan.ns_green_s,
+            self.plan.ew_green_s,
+        )
+
+
+class MaxPressureController:
+    """Serve the green with strictly higher pressure. Ties keep the current green.
+
+    Pressure is upstream queue minus downstream queue on the through movements
+    (Varaiya, 2013). The same rule is the usual strong baseline in the
+    traffic-signal RL papers (PressLight, MPLight, RESCO). Changing yellow
+    keeps its destination. The machine still enforces min and max green.
+    """
+
+    name = ControllerName.MAX_PRESSURE
+    reads_pressure = True
+
+    def initial_state(self, tls_id: str) -> SignalState:
+        del tls_id
+        return Serving(GreenPhase.NS, 0)
+
+    def request(
+        self,
+        time_s: int,
+        tls_id: str,
+        state: SignalState,
+        pressure: Mapping[GreenPhase, int],
+    ) -> GreenPhase:
+        del time_s, tls_id
+        if not isinstance(state, Serving):
+            return state.destination
+        return choose_phase(state.phase, pressure)
+
+
+class RandomController:
+    """Draw the next green from ``random.Random(seed)``.
+
+    The draw happens every second. Min green still holds, so this cannot flash
+    the light. It is a floor, not a proposal for a real controller.
+    """
+
+    name = ControllerName.RANDOM
+    reads_pressure = False
+
+    def __init__(self, seed: TrainSeed | EvalSeed) -> None:
+        if type(seed) is not TrainSeed and type(seed) is not EvalSeed:
+            raise TypeError("RandomController takes a TrainSeed or an EvalSeed")
+        self._rng = random.Random(seed.value)
+
+    def initial_state(self, tls_id: str) -> SignalState:
+        del tls_id
+        return Serving(GreenPhase.NS, 0)
+
+    def request(
+        self,
+        time_s: int,
+        tls_id: str,
+        state: SignalState,
+        pressure: Mapping[GreenPhase, int],
+    ) -> GreenPhase:
+        del time_s, tls_id, state, pressure
+        return self._rng.choice((GreenPhase.NS, GreenPhase.EW))
+
+
+def choose_phase(current: GreenPhase, pressure: Mapping[GreenPhase, int]) -> GreenPhase:
+    """Argmax of pressure. The current phase wins a tie."""
+
+    best = current
+    best_value = pressure[current]
+    for phase in (GreenPhase.NS, GreenPhase.EW):
+        value = pressure[phase]
+        if value > best_value:
+            best = phase
+            best_value = value
+    return best

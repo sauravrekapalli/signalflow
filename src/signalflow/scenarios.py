@@ -8,6 +8,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from signalflow.domain import (
+    YELLOW_S,
     Corridor,
     DemandName,
     Departure,
@@ -23,7 +24,11 @@ OFFICIAL_HORIZON_S = 3600
 OFFICIAL_INSERT_END_S = 3300
 EDGE_LENGTH_M = 200
 GREEN_S = 30
-YELLOW_S = 4
+# Passenger car length and gap. Capacity of a lane is length / (length + gap).
+# The observation uses the same pair, so the density scale cannot drift from
+# the vehicles we insert.
+VEHICLE_LENGTH_M = 5.0
+MIN_GAP_M = 2.5
 
 # One Bernoulli trial per second on each incoming road.
 # 0.08 vehicles/s is 288 vehicles/hour. A single lane with 30 s of green in a
@@ -35,7 +40,7 @@ RUSH_NS_PROBABILITY = 0.04
 
 _VTYPE = (
     '<vType id="car" accel="2.6" decel="4.5" sigma="0" speedDev="0" '
-    'length="5" minGap="2.5" maxSpeed="13.89"/>'
+    f'length="{VEHICLE_LENGTH_M:g}" minGap="{MIN_GAP_M:g}" maxSpeed="13.89"/>'
 )
 
 
