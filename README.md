@@ -59,7 +59,7 @@ The grid comparison is `scripts/run_m5_reward_mac.sh`. It trains independent PPO
 
 ## Results
 
-`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 waiting-reward table. The time-loss retrain writes `results/heldout_grid_timeloss.md`. Do not retype either table, and do not replace `results/heldout.md` with the grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
+`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 waiting-reward table. `results/heldout_grid_timeloss.md` is the time-loss retrain. Do not retype any of them, and do not replace `results/heldout.md` with a grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
 
 ## Layout
 
