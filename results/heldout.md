@@ -9,15 +9,15 @@
 | single-rush_ew | fixed_tuned | 7.675 | 0.234 | 7.384 to 7.966 | 20.658 | 1.146 | 1582.400 | 35.508 | 5 demand seeds |
 | single-rush_ew | max_pressure | 9.923 | 0.523 | 9.275 to 10.572 | 23.830 | 1.298 | 1582.400 | 35.508 | 5 demand seeds |
 | single-rush_ew | random | 16.717 | 1.818 | 14.460 to 18.974 | 41.906 | 9.119 | 1582.400 | 35.508 | 5 demand seeds |
-| single-rush_ew | ppo | 8.867 | 1.676 | 4.704 to 13.029 | 20.715 | 2.027 | 1582.400 | 0.000 | 3 training seeds |
+| single-rush_ew | ppo | 8.648 | 0.518 | 7.361 to 9.935 | 19.669 | 0.779 | 1582.400 | 0.000 | 3 training seeds |
 
 | Scenario | Training seed | Mean delay (s) | std | 95% CI | Mean p95 (s) | Mean throughput |
 | --- | ---: | ---: | ---: | --- | ---: | ---: |
 | single-balanced | 0 | 7.525 | 0.256 | 7.207 to 7.842 | 18.150 | 1057.200 |
 | single-balanced | 1 | 7.525 | 0.256 | 7.207 to 7.842 | 18.150 | 1057.200 |
 | single-balanced | 2 | 7.525 | 0.256 | 7.207 to 7.842 | 18.150 | 1057.200 |
-| single-rush_ew | 0 | 7.030 | 0.201 | 6.780 to 7.279 | 18.750 | 1582.400 |
-| single-rush_ew | 1 | 10.311 | 0.327 | 9.905 to 10.716 | 22.798 | 1582.400 |
-| single-rush_ew | 2 | 9.260 | 0.183 | 9.033 to 9.487 | 20.598 | 1582.400 |
+| single-rush_ew | 0 | 9.237 | 0.345 | 8.809 to 9.665 | 20.566 | 1582.400 |
+| single-rush_ew | 1 | 8.445 | 0.262 | 8.120 to 8.770 | 19.166 | 1582.400 |
+| single-rush_ew | 2 | 8.262 | 0.330 | 7.852 to 8.672 | 19.274 | 1582.400 |
 wrote results/figures/learning-single-balanced.png
 wrote results/figures/learning-single-rush_ew.png

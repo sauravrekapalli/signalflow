@@ -108,6 +108,12 @@ No learned policy was trained. The environment does not yet pass neighbor queues
 
 ## 2026-12-16, Milestone 3
 
-The harness and the PPO trainer are in the tree. The held-out comparison of PPO with the four baselines is not in this notebook yet. `scripts/run_milestone3_mac.sh` writes it to `results/heldout.md` from `results/records/`. Commit that file after the run. Do not type a table from a partial run.
+The harness and the PPO trainer are in the tree. The held-out comparison from the M2 Pro run is `results/heldout.md`. On single-balanced, PPO and `fixed_tuned` are the same number on every training seed. DESIGN.md records why: the policy is the 10/10 cycle. Those scores were not used to pick a new reward.
 
-The frozen settings are 150,000 steps, algorithm seeds 0, 1, and 2, the delta reward, and four environments. DESIGN.md records the train-seed comparison that kept the delta reward and stopped at 150,000 steps. Those scores are not held-out.
+The frozen settings are 150,000 steps, algorithm seeds 0, 1, and 2, the delta reward, and four environments. DESIGN.md records the train-seed comparison that kept the delta reward and stopped at 150,000 steps.
+
+## 2026-12-16, Milestone 3.5
+
+The balanced checkpoints request the other phase on every decision, so every green is 10 s. The observation they trained on did not include how long the current green had already been showing, and the action that ends the green is chosen while the min-green flag is still false. Rush seeds 0, 1, and 2 learned different east-west holds. The sample spread across those three seeds is larger than the spread across the five demand seeds inside one checkpoint.
+
+The observation now includes elapsed green over 60 s. The reward, the step budget, and the 5 s decision are unchanged. `scripts/run_m3_5_mac.sh` retrains both scenarios and rewrites `results/heldout.md`. This notebook does not fill that table ahead of the run.

@@ -256,7 +256,7 @@ The published values live in `ppo_config.py`. A smoke test may pass a shorter bu
 | `ent_coef` | 0.01 | Entropy bonus. SB3's default is 0, and a two-action policy can collapse to one phase. |
 | `vf_coef` | 0.5 | Weight on the value-function error. |
 | `max_grad_norm` | 0.5 | Gradient clip. |
-| `net_arch` | 64, 64 | Two hidden layers for both the policy and the value head. The observation is 12 floats. |
+| `net_arch` | 64, 64 | Two hidden layers for both the policy and the value head. The Milestone 3 observation was 12 floats. It is 13 after the elapsed-green feature below. |
 | `normalize_advantage` | true | Advantages in a minibatch are scaled to unit variance. SB3's default. |
 
 `total_timesteps` is 150,000 environment steps, about 200 episodes of one simulated hour. On rush hour the mean waiting time was still falling at 50,000 steps and had flattened by 150,000, judged on train seeds only. The rollout length does not divide 150,000, so Stable-Baselines3 finishes the last rollout and the sidecar records the actual step count.
@@ -273,11 +273,43 @@ The undiscounted sum of this reward over an episode is `-(W_T - W_0)`. Departure
 
 The episode return is that telescoping sum, so a learning curve of the return sits on zero whenever the intersection starts and ends empty. That flat line is not evidence that the policy stood still. The curve that is plotted is the mean of `W` over the decision steps of the episode, logged as `waiting_mean`. It is still waiting time, not `timeLoss`. The held-out table is the comparison.
 
-### Observations and actions, unchanged
+### Observations and actions
 
-The 12-float observation and the two actions are the Milestone 2 environment. Action 0 requests north-south, action 1 requests east-west. The environment inserts yellow and enforces 10 s minimum green and 60 s maximum green. A decision is every 5 s. The state machine still advances every simulated second, so the 10 s hold is five seconds of real green plus the seconds already shown, not five agent steps.
+Action 0 requests north-south, action 1 requests east-west. The environment inserts yellow and enforces 10 s minimum green and 60 s maximum green. A decision is every 5 s. The state machine still advances every simulated second, so the 10 s hold is five seconds of real green plus the seconds already shown, not five agent steps.
 
-Max-pressure may request a switch every second. PPO requests every 5 s. That is part of the comparison. Shortening the decision to 1 s would multiply the step count by five for the same hour of traffic, and most of those actions would fall inside a min-green hold the observation already flags.
+Max-pressure may request a switch every second. PPO requests every 5 s. Shortening the decision to 1 s would multiply the step count by five for the same hour of traffic. The Milestone 3.5 diagnosis did not do that. A 22 s green is already reachable on the 5 s grid, and one of the rush checkpoints produced one.
+
+### Why the balanced policy matched tuned fixed-time exactly
+
+`results/heldout.md` on commit `219d8df` scores the three balanced checkpoints at 7.525 s mean delay and 18.150 s p95, each seed, the same figures as `fixed_tuned` down to the per-seed standard deviation. `fixed_tuned` on that scenario is 10 s / 10 s, not 60 s / 60 s. Max-pressure on the same seeds is 7.427 s. The match is not a rounding accident: the standard deviation of the PPO headline is 0.
+
+On held-out seed 900000000, each balanced checkpoint was rolled out for the full hour with `deterministic=True`. Every north-south green was 10 s (129 of them). Every completed east-west green was 10 s (128 of them), plus a 2 s fragment when the hour ended. Swapping the north-south and east-west queue features flipped the action on 0 of the decisions where min green was already open. A probe that keeps the phase bit and sets every queue feature to 0 or to 0.8 still requests the other phase, with probability 0.93 to 0.98. Mean action entropy on the rollout was 0.149, 0.165, and 0.219 for seeds 0, 1, and 2. The mode is a switch. There is no action mask. The environment will keep a green until 60 s if the action says so.
+
+That switch policy is the 10/10 plan. The episode starts in north-south green, which is also where `fixed_tuned` starts. Min green is 10 s and yellow is 4 s, so "request the other phase on every decision" shows 10 s of green, 4 s of yellow, and then the other road. The tripinfo matches because the lights match.
+
+The observation those checkpoints saw had no elapsed-green feature. The decision that ends a 10 s green is taken when 5 s are already showing. At that moment the min-green flag is still 0, because the flag is true only for the next second, and the action is then held for the rest of the 5 s window. The observation at 0 s of green and at 5 s of green therefore shared the phase bit and the flag. Only the lane features differed. On this rollout those queue features peaked at 0.117 and averaged 0.041 at the decisions where min green was open, against a phase bit of 1. The network ignored them.
+
+The logged episode return does not explain the collapse. All 208 episodes of each of the six curves have return exactly 0. That is the telescope `-(W_T - W_0)` with both ends empty. The per-step reward on the balanced rollout had absolute mean 8.5 s and still summed to 0. Waiting time on the curves fell from about 16 s to about 9 s. The agent learned. On balanced, the thing it learned is the shortest legal cycle, which the train-seed search had already found.
+
+### Why the rush seeds disagree
+
+The same hour on seed 900000000, rush checkpoints:
+
+- Seed 0: north-south greens are all 10 s. East-west greens average 17.2 s, with lengths 10, 12, 17, 22, 27, 32, 37, and 52. Swapping the two approaches' queues flipped 20 of 206 actions. Its held-out mean is 7.030 s.
+- Seed 1: east-west is 12 s on 107 greens and 17 s on 11. Held-out mean 10.311 s.
+- Seed 2: east-west is 12 s on 99 greens, with a few of 17, 22, and 27. Held-out mean 9.260 s.
+
+The headline 8.867 s is the mean of 7.030, 10.311, and 9.260. The sample standard deviation across those three training seeds is 1.676 s. Inside each training seed, the five demand seeds move the mean by 0.18 to 0.33 s. The training-seed spread is larger than that demand noise, so the three numbers are three policies. Seed 0 holds east-west. Seeds 1 and 2 mostly cut it at 12 s. The tuned plan, chosen on train seeds, is 10 s / 22 s and scores 7.675 s held-out. Twelve seconds of east-west green is short of that plan. The curves still fall: rush waiting means go from 62, 57, and 78 s at the start to tail means 18.4, 19.8, and 18.5 s. Similar waiting curves, different phase lengths.
+
+Extending a green, with no clock in the observation, requires the lane features to flip the action between two decisions that otherwise look alike. Those features are small. Three seeds do not find the same threshold. The reward was not retuned from this table. The level reward `r = -W_t` was already worse on the train-seed 95th percentile, and these held-out seeds were not used to pick a replacement.
+
+### The change
+
+The observation gains one feature, `elapsed_s / 60` while a green is showing, and 0 during yellow. It is `GREEN_ELAPSED` in `observe.py`. A decision at 0 s of green and a decision at 5 s of green no longer share a vector. The harness refuses a checkpoint whose sidecar `observation_dim` is not this length. The Milestone 3 zips are that older length. `scripts/run_m3_5_mac.sh` retrains them.
+
+The reward stays the delta. The budget stays 150,000 steps. The decision stays 5 s. The entropy coefficient stays 0.01. None of those were chosen by looking at seeds 900000000 through 900000004.
+
+`tests/test_phase_duration.py` is the check that would have shown the balanced failure. A policy that reads only the phase bit produces 10 s greens on balanced demand and on rush demand. A policy that reads approach density and the elapsed feature holds the heavier approach: on train seed 0, over 600 s, the rush gap between east-west and north-south green is several seconds and the balanced gap is smaller. If the elapsed feature is stuck at 0, that second policy never releases a green.
 
 ### Which seeds a training run may see
 
@@ -293,7 +325,7 @@ The checkpoint that is scored is the network at the end of the budget. It is not
 
 For a baseline the interval is across the five demand seeds. For PPO the headline interval is across the three training seeds. Each of those three numbers is itself the mean over the same five demand seeds, and that inner interval is in the record too. The two headline intervals are not the same kind of uncertainty. The notebook does not treat an overlap between them as a statistical test that mixes both sources. It says whether the three training seeds sit on one side of a baseline.
 
-`signalflow-report` prints the markdown table from the JSON files. `scripts/run_milestone3_mac.sh` saves that printout as `results/heldout.md` and writes the figures under `results/figures/`. This commit does not contain that table. The train-seed scores above chose the frozen budget and the delta reward. They are not a held-out result.
+`signalflow-report` prints the markdown table from the JSON files. `scripts/run_m3_5_mac.sh` saves that printout as `results/heldout.md` and writes the figures under `results/figures/`. The table currently in the repository is the Milestone 3 run, diagnosed below. The train-seed scores above chose the frozen budget and the delta reward. They are not a held-out result.
 
 The config hash is the first 16 hex characters of the SHA-256 of the experiment identity: scenario, seeds, controller settings, SUMO version, and for PPO the SHA-256 of each checkpoint. The hash does not include the measured delay or the git commit. `git_commit` is `git rev-parse HEAD` when the record is written.
 

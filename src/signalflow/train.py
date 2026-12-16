@@ -15,6 +15,7 @@ from pathlib import Path
 
 from signalflow.domain import NetworkLayout, Scenario, TrainSeed
 from signalflow.env import SignalEnv
+from signalflow.observe import OBS_DIM
 from signalflow.ppo_config import (
     ALGORITHM_SEEDS,
     BATCH_SIZE,
@@ -211,6 +212,7 @@ def train_one(
             "demand_pool": [seed.value for seed in demand_pool],
             "git_commit": git_commit(),
             "hyperparameters": hyper,
+            "observation_dim": OBS_DIM,
             "requested_timesteps": total_timesteps,
             "scenario": scenario.name,
             "schema": CURVE_SCHEMA,

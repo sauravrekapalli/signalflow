@@ -13,7 +13,7 @@ from signalflow.domain import (
 )
 from signalflow.env import SignalEnv
 from signalflow.metrics import parse_tripinfo, summarize
-from signalflow.observe import IN_TRANSITION, MIN_GREEN, PHASE_EW, PHASE_NS
+from signalflow.observe import GREEN_ELAPSED, IN_TRANSITION, MIN_GREEN, OBS_DIM, PHASE_EW, PHASE_NS
 from signalflow.runner import run_episode
 from signalflow.scenarios import scenario
 from signalflow.signals import EW_GREEN, EW_YELLOW, NS_GREEN, NS_YELLOW
@@ -83,12 +83,13 @@ def test_reset_observation_is_north_south_green(tmp_path: Path) -> None:
     env = _short(work_dir=tmp_path, horizon_s=20, insert_end_s=5)
     try:
         observation, info = env.reset(options={"demand_seed": TrainSeed(0)})
-        assert observation.shape == (12,)
+        assert observation.shape == (OBS_DIM,)
         assert observation.dtype == np.float32
         assert observation[PHASE_NS] == 1.0
         assert observation[PHASE_EW] == 0.0
         assert observation[MIN_GREEN] == 0.0
         assert observation[IN_TRANSITION] == 0.0
+        assert observation[GREEN_ELAPSED] == 0.0
         assert info["ryg"] == NS_GREEN
         assert env.approach_lane_ids == (
             "bottom0A0_0",
