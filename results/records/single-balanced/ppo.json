@@ -192,7 +192,7 @@
   },
   "config_hash": "975c3da49173aec8",
   "controller": "ppo",
-  "git_commit": "c549857ab6a9fb30ddc8c109c31dc4499c03c66f",
+  "git_commit": "c6039ade6a0b048750f9cf75207cdaef7b80a418",
   "per_seed": [],
   "runs": [
     {
