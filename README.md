@@ -55,11 +55,11 @@ The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 
 
 The single-intersection comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--algorithm scratch`) on both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores the baselines, the Stable-Baselines3 checkpoints, and the scratch checkpoints on the five held-out seeds.
 
-The grid comparison is `scripts/run_m5_reward_mac.sh`. It trains independent PPO, shared PPO, and shared PPO with neighbor queues on both 2x2 scenarios, five algorithm seeds, 153,600 steps, on the time-loss reward, then scores the baselines and those three policies on the same five held-out seeds. `results/heldout_grid.md` stays the waiting-reward table. `scripts/run_m5_fix_mac.sh` is that run. CI runs short smoke trainings instead of either script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
+The next grid run is `scripts/run_m5_norm_mac.sh`. It trains the same three arms for 153,600 steps on the time-loss reward divided by the running return std. `scripts/run_m5_reward_mac.sh` is the unnormalized time-loss table, and `scripts/run_m5_fix_mac.sh` is the waiting-reward table. CI runs short smoke trainings instead of these scripts. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
 
 ## Results
 
-`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 waiting-reward table. `results/heldout_grid_timeloss.md` is the time-loss retrain. Do not retype any of them, and do not replace `results/heldout.md` with a grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
+`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 waiting-reward table. `results/heldout_grid_timeloss.md` is the unnormalized time-loss retrain. `results/heldout_grid_timeloss_norm.md` is the return-std retrain, and it is not in the repo until that script has run. Do not retype any of them, and do not replace `results/heldout.md` with a grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
 
 ## Layout
 
@@ -85,6 +85,7 @@ The grid comparison is `scripts/run_m5_reward_mac.sh`. It trains independent PPO
 | `scripts/run_m5_mac.sh` | The first grid run, 49,152 steps, three seeds |
 | `scripts/run_m5_fix_mac.sh` | The waiting-reward retrain, 153,600 steps, five seeds |
 | `scripts/run_m5_reward_mac.sh` | Retrain the three grid arms on the time-loss reward |
+| `scripts/run_m5_norm_mac.sh` | Retrain again with the return-std reward scale |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

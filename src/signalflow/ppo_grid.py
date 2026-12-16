@@ -74,6 +74,86 @@ def grid_algorithm_seeds() -> tuple[TrainSeed, ...]:
     return tuple(TrainSeed(value) for value in GRID_ALGORITHM_SEEDS)
 
 
+# Same clip Stable-Baselines3 uses. A raw time-loss reward is tens of seconds.
+# Before the return std has grown, dividing by the initial std of 1 would
+# hand the value head a target it then has to unlearn.
+_REWARD_CLIP = 10.0
+
+
+class ReturnScale:
+    """Divide a reward by the running std of its discounted return.
+
+    The mean of the return is kept only so the std is around that mean. It is
+    not subtracted from the reward. A shared policy uses one std for every
+    junction. Independent policies each keep their own, because their updates
+    do not share a value head. Evaluation does not call this. Training does,
+    and the checkpoint stores the moments so a resumed run divides by the
+    same std.
+    """
+
+    def __init__(self, n_envs: int, n_agents: int, *, shared: bool, gamma: float) -> None:
+        if n_envs < 1 or n_agents < 1:
+            raise ValueError("n_envs and n_agents must be positive")
+        if not 0.0 <= gamma < 1.0:
+            raise ValueError("gamma must be in [0, 1)")
+        self.shared = shared
+        self.gamma = float(gamma)
+        self._returns = np.zeros((n_envs, n_agents), dtype=np.float64)
+        width = 1 if shared else n_agents
+        self.count = np.full(width, 1e-4, dtype=np.float64)
+        self.mean = np.zeros(width, dtype=np.float64)
+        self.var = np.ones(width, dtype=np.float64)
+
+    def normalize(self, reward: np.ndarray, done: np.ndarray) -> np.ndarray:
+        """Scale this step, then drop finished episodes from the return."""
+
+        reward = np.asarray(reward, dtype=np.float64)
+        done = np.asarray(done, dtype=bool)
+        if reward.shape != self._returns.shape or done.shape != (reward.shape[0],):
+            raise ValueError("reward must be (n_envs, n_agents) and done (n_envs,)")
+        self._returns = self.gamma * self._returns + reward
+        self._update(self._returns)
+        scale = np.sqrt(self._std_broadcast() + 1e-8)
+        scaled = np.clip(reward / scale, -_REWARD_CLIP, _REWARD_CLIP)
+        self._returns[done] = 0.0
+        return scaled
+
+    def state(self) -> dict[str, object]:
+        return {
+            "clip": _REWARD_CLIP,
+            "count": [float(value) for value in self.count],
+            "gamma": self.gamma,
+            "mean": [float(value) for value in self.mean],
+            "shared": self.shared,
+            "var": [float(value) for value in self.var],
+        }
+
+    def _std_broadcast(self) -> np.ndarray:
+        if self.shared:
+            return self.var
+        return self.var.reshape(1, -1)
+
+    def _update(self, returns: np.ndarray) -> None:
+        if self.shared:
+            flat = returns.reshape(-1)
+            self._moments(float(flat.mean()), float(flat.var()), flat.size, 0)
+            return
+        for index in range(returns.shape[1]):
+            column = returns[:, index]
+            self._moments(float(column.mean()), float(column.var()), column.size, index)
+
+    def _moments(self, batch_mean: float, batch_var: float, batch_count: int, index: int) -> None:
+        delta = batch_mean - self.mean[index]
+        total = self.count[index] + batch_count
+        new_mean = self.mean[index] + delta * batch_count / total
+        m_a = self.var[index] * self.count[index]
+        m_b = batch_var * batch_count
+        m2 = m_a + m_b + delta**2 * self.count[index] * batch_count / total
+        self.mean[index] = new_mean
+        self.var[index] = m2 / total
+        self.count[index] = total
+
+
 _AGENTS = junction_ids(NetworkLayout.GRID_2X2)
 
 _GRID_ALGORITHMS = (
@@ -151,6 +231,7 @@ class GridPolicy:
         self.agents = agents
         self.shared = shared
         self.neighbors = neighbors
+        self.return_scale: dict[str, object] | None = None
         self._nets = nets
         self.obs_dim = next(iter(nets.values())).obs_dim
         expected = GRID_OBS_DIM if neighbors else OBS_DIM
@@ -219,6 +300,8 @@ class GridPolicy:
             payload["state_dict"] = _cpu_state(net)
         else:
             payload["state_dicts"] = {agent: _cpu_state(self._nets[agent]) for agent in self.agents}
+        if self.return_scale is not None:
+            payload["return_scale"] = self.return_scale
         torch.save(payload, path)
 
     @classmethod
@@ -244,7 +327,10 @@ class GridPolicy:
                 net = ActorCritic(obs_dim, n_actions, hidden)
                 net.load_state_dict(payload["state_dicts"][agent])
                 nets[agent] = net
-        return cls(nets, shared=shared, neighbors=neighbors)
+        policy = cls(nets, shared=shared, neighbors=neighbors)
+        saved = payload.get("return_scale")
+        policy.return_scale = None if saved is None else dict(saved)
+        return policy
 
 
 def train_grid(
@@ -270,7 +356,11 @@ def train_grid(
     normalize_advantage: bool = NORMALIZE_ADVANTAGE,
     decision_interval_s: int = DECISION_INTERVAL_S,
 ) -> tuple[Path, ...]:
-    """Train one checkpoint per algorithm seed. The reward is local time loss."""
+    """Train one checkpoint per algorithm seed.
+
+    The env reward is local time loss in seconds. Before the update, that
+    reward is divided by the running std of the discounted return.
+    """
 
     if scenario.layout is not NetworkLayout.GRID_2X2:
         raise ValueError("grid PPO trains on the 2x2")
@@ -400,6 +490,7 @@ def _train_one(
     pool = _Pool(
         scenario, demand_pool, decision_interval_s, neighbors, n_envs, algorithm_seed.value
     )
+    scale = ReturnScale(n_envs, len(policy.agents), shared=shared, gamma=gamma)
     episodes: list[dict[str, float | int]] = []
     updates: list[dict[str, float | int]] = []
     try:
@@ -409,7 +500,15 @@ def _train_one(
         pending_length = np.zeros(n_envs, dtype=np.int64)
         while steps < total_timesteps:
             batch, obs = _collect(
-                policy, pool, obs, n_steps, pending_return, pending_length, episodes, steps
+                policy,
+                pool,
+                obs,
+                n_steps,
+                pending_return,
+                pending_length,
+                episodes,
+                steps,
+                scale,
             )
             steps += n_envs * n_steps
             stats = _learn(
@@ -430,6 +529,7 @@ def _train_one(
             updates.append(stats)
         out_dir.mkdir(parents=True, exist_ok=True)
         stem = out_dir / f"seed-{algorithm_seed.value}"
+        policy.return_scale = scale.state()
         policy.save(stem.with_suffix(".pt"))
         sidecar = {
             "algorithm": algorithm.value,
@@ -452,7 +552,9 @@ def _train_one(
                 normalize_advantage=normalize_advantage,
                 n_envs=n_envs,
                 reward="time_loss",
+                reward_norm="return_std",
             ),
+            "return_scale": scale.state(),
             "neighbors": neighbors,
             "observation_dim": policy.obs_dim,
             "requested_timesteps": total_timesteps,
@@ -508,6 +610,7 @@ def _collect(
     pending_length: np.ndarray,
     episodes: list[dict[str, float | int]],
     steps_before: int,
+    scale: ReturnScale,
 ) -> tuple[dict[str, np.ndarray], np.ndarray]:
     n_envs, n_agents, obs_dim = obs.shape
     obs_buf = np.zeros((n_steps, n_envs, n_agents, obs_dim), dtype=np.float32)
@@ -526,8 +629,9 @@ def _collect(
         log_probs[t] = log_prob
         values[t] = value
         nxt, reward, terminated, truncated, finals, waiting_mean = pool.step(action)
-        rewards[t] = reward
         done = terminated | truncated
+        reward = scale.normalize(reward, done)
+        rewards[t] = reward
         continues[t] = np.where(done[:, None], 0.0, 1.0)
         if np.any(done):
             final_values = np.zeros((n_envs, n_agents), dtype=np.float64)

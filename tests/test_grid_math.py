@@ -14,6 +14,7 @@ from signalflow.domain import ControllerName, DemandName, NetworkLayout
 from signalflow.observe import GRID_OBS_DIM, OBS_DIM, neighbor_observation
 from signalflow.ppo_grid import (
     GridPolicy,
+    ReturnScale,
     _learn,
     _make_policy,
     agent_block,
@@ -162,6 +163,73 @@ def test_grid_training_refuses_one_intersection(tmp_path: Path) -> None:
             n_steps=64,
             batch_size=64,
         )
+
+
+def test_return_scale_clips_and_keeps_the_sign() -> None:
+    scale = ReturnScale(1, 1, shared=True, gamma=0.0)
+    assert scale.normalize(np.array([[-50.0]]), np.array([False])).item() == -10.0
+    growing = ReturnScale(1, 1, shared=True, gamma=0.0)
+    scaled = []
+    for step in range(20):
+        reward = -5.0 if step % 2 == 0 else -15.0
+        scaled.append(float(growing.normalize(np.array([[reward]]), np.array([False])).item()))
+    assert all(value < 0.0 for value in scaled)
+    assert scaled[-1] > -10.0
+
+
+def test_one_shared_std_and_one_std_per_agent() -> None:
+    shared = ReturnScale(8, 2, shared=True, gamma=0.0)
+    separate = ReturnScale(8, 2, shared=False, gamma=0.0)
+    generator = np.random.default_rng(0)
+    last_shared = last_separate = None
+    for _ in range(40):
+        reward = np.column_stack(
+            [
+                generator.uniform(-30.0, -10.0, size=8),
+                generator.uniform(-0.3, -0.1, size=8),
+            ]
+        )
+        done = np.zeros(8, dtype=bool)
+        last_shared = shared.normalize(reward, done)
+        last_separate = separate.normalize(reward, done)
+    assert last_shared is not None and last_separate is not None
+    quiet_shared = abs(last_shared[:, 1]).mean()
+    quiet_separate = abs(last_separate[:, 1]).mean()
+    assert quiet_separate > 5.0 * quiet_shared
+
+
+def test_a_finished_episode_drops_its_return() -> None:
+    carried = ReturnScale(1, 1, shared=True, gamma=0.99)
+    reset = ReturnScale(1, 1, shared=True, gamma=0.99)
+    reward = np.array([[10.0]])
+    for _ in range(6):
+        carried.normalize(reward, np.array([False]))
+        reset.normalize(reward, np.array([False]))
+    carried.normalize(reward, np.array([False]))
+    reset.normalize(reward, np.array([True]))
+    carried_next = float(carried.normalize(reward, np.array([False])).item())
+    reset_next = float(reset.normalize(reward, np.array([False])).item())
+    assert carried_next != pytest.approx(reset_next)
+
+
+def test_a_checkpoint_round_trips_the_return_scale(tmp_path: Path) -> None:
+    policy = _make_policy(True, False, (8,), 0)
+    policy.return_scale = {
+        "clip": 10.0,
+        "count": [3.0],
+        "gamma": 0.99,
+        "mean": [-1.5],
+        "shared": True,
+        "var": [4.0],
+    }
+    path = tmp_path / "seed.pt"
+    policy.save(path)
+    loaded = GridPolicy.load(path)
+    assert loaded.return_scale == policy.return_scale
+    old = GridPolicy.load(
+        Path(__file__).resolve().parents[1] / "checkpoints/ppo_shared/grid_2x2-balanced/seed-0.pt"
+    )
+    assert old.return_scale is None
 
 
 def _fake_rollout(obs_dim: int) -> dict[str, np.ndarray]:
