@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import json
 import socket
 import subprocess
+import tempfile
 from pathlib import Path
 
 from signalflow.domain import (
@@ -250,6 +252,15 @@ def _incomplete_message(metrics: DelayMetrics) -> str:
     )
 
 
+# One launch holds this from the port probe until that SUMO accepts the
+# client. The probe socket is closed before SUMO binds, so two launches can
+# otherwise be handed the same port. SUMO then exits with "Address already
+# in use" and the client used to retry that dead port for 31 seconds.
+_PORT_LOCK = Path(tempfile.gettempdir()) / "signalflow-traci.lock"
+_PORT_ATTEMPTS = 4
+_CONNECT_RETRIES = 30
+
+
 class _TraCISession:
     def __init__(self, command: list[str], work_dir: Path) -> None:
         load_sumo_tools()
@@ -260,22 +271,21 @@ class _TraCISession:
         self._stdout_path = work_dir / "sumo.stdout"
         self._stderr_file = self._stderr_path.open("w")
         self._stdout_file = self._stdout_path.open("w")
-        port = _free_port()
-        self._process = subprocess.Popen(
-            [*command, "--remote-port", str(port)],
-            stdout=self._stdout_file,
-            stderr=self._stderr_file,
-        )
+        self._process: subprocess.Popen[bytes] | None = None
         self._connected = False
-        try:
-            # TraCI prints "Retrying in 1 seconds" while SUMO binds the port.
-            with contextlib.redirect_stdout(self._stdout_file):
-                traci.init(port, numRetries=30)
-            self._connected = True
-        except Exception:
-            self._wait(kill=True)
-            self._close_logs()
-            raise
+        last: BaseException | None = None
+        for _attempt in range(_PORT_ATTEMPTS):
+            self._rewind_logs()
+            try:
+                self._start(command)
+                return
+            except Exception as exc:
+                last = exc
+                self._drop_connection()
+                self._wait(kill=True)
+        self._close_logs()
+        assert last is not None
+        raise self._with_stderr(last)
 
     def __enter__(self):
         return self._traci
@@ -290,23 +300,70 @@ class _TraCISession:
         if exc_type is not None:
             return
         stderr = self._stderr_path.read_text().strip()
-        if self._process.returncode != 0:
-            raise SumoFailed(stderr or f"SUMO exit {self._process.returncode}")
+        process = self._process
+        if process is None or process.returncode != 0:
+            code = None if process is None else process.returncode
+            raise SumoFailed(stderr or f"SUMO exit {code}")
         if stderr:
             raise SumoFailed(stderr)
 
-    def _wait(self, *, kill: bool) -> None:
-        if kill and self._process.poll() is None:
-            self._process.kill()
+    def _start(self, command: list[str]) -> None:
+        with _port_lock():
+            port = _free_port()
+            self._process = subprocess.Popen(
+                [*command, "--remote-port", str(port)],
+                stdout=self._stdout_file,
+                stderr=self._stderr_file,
+            )
+            # TraCI prints "Retrying in 1 seconds" while SUMO binds the port.
+            # Passing the process makes a dead SUMO fail on the first try
+            # instead of waiting out the retries on a port nothing listens on.
+            with contextlib.redirect_stdout(self._stdout_file):
+                self._traci.init(port, numRetries=_CONNECT_RETRIES, proc=self._process)
+        self._connected = True
+
+    def _drop_connection(self) -> None:
         try:
-            self._process.wait(timeout=60)
+            self._traci.close()
+        except Exception:
+            return
+
+    def _rewind_logs(self) -> None:
+        for handle in (self._stdout_file, self._stderr_file):
+            handle.seek(0)
+            handle.truncate()
+
+    def _with_stderr(self, error: BaseException) -> BaseException:
+        text = self._stderr_path.read_text().strip()
+        if not text:
+            return error
+        return type(error)(f"{error}\n{text}")
+
+    def _wait(self, *, kill: bool) -> None:
+        process = self._process
+        if process is None:
+            return
+        if kill and process.poll() is None:
+            process.kill()
+        try:
+            process.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            self._process.kill()
-            self._process.wait(timeout=30)
+            process.kill()
+            process.wait(timeout=30)
 
     def _close_logs(self) -> None:
         self._stdout_file.close()
         self._stderr_file.close()
+
+
+@contextlib.contextmanager
+def _port_lock():
+    with _PORT_LOCK.open("a") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _traci_session(command: list[str], work_dir: Path) -> _TraCISession:

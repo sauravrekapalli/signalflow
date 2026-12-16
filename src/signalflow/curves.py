@@ -59,6 +59,33 @@ def plot_scenario(
     plt.close(figure)
 
 
+def plot_arms(
+    arms: tuple[tuple[str, Path], ...] | list[tuple[str, Path]],
+    figure_dir: Path,
+) -> tuple[Path, ...]:
+    """One figure per scenario, with every arm's seeds on the same axes."""
+
+    names: set[str] = set()
+    for _label, root in arms:
+        if root.is_dir():
+            names.update(path.name for path in root.iterdir() if path.is_dir())
+    written: list[Path] = []
+    for name in sorted(names):
+        groups: list[tuple[str, Path]] = []
+        for label, root in arms:
+            directory = root / name
+            if not directory.is_dir():
+                continue
+            for curve in sorted(directory.glob("seed-*.curve.json")):
+                groups.append((label, curve))
+        if not groups:
+            continue
+        dest = figure_dir / f"learning-{name}.png"
+        _plot_labeled(groups, dest, name)
+        written.append(dest)
+    return tuple(written)
+
+
 def plot_overlay(sb3_root: Path, scratch_root: Path, figure_dir: Path) -> tuple[Path, ...]:
     """One figure per scenario, with Stable-Baselines3 and the scratch agent on the same axes."""
 

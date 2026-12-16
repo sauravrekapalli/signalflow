@@ -25,7 +25,7 @@ from signalflow.domain import (
 )
 from signalflow.evaluate import BASELINE_CONTROLLERS, score_episode
 from signalflow.metrics import summarize
-from signalflow.observe import OBS_DIM
+from signalflow.observe import GRID_OBS_DIM, OBS_DIM
 from signalflow.policy import load_policy, run_policy_episode
 from signalflow.records import (
     SCHEMA,
@@ -58,8 +58,22 @@ def evaluate_controller(
     """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written."""
 
     require_eval_seeds(seeds)
-    if kind in (ControllerName.PPO, ControllerName.PPO_SCRATCH):
-        if scenario.layout is not NetworkLayout.SINGLE:
+    learned = (
+        ControllerName.PPO,
+        ControllerName.PPO_SCRATCH,
+        ControllerName.PPO_INDEPENDENT,
+        ControllerName.PPO_SHARED,
+        ControllerName.PPO_NEIGHBORS,
+    )
+    if kind in learned:
+        grid = kind in (
+            ControllerName.PPO_INDEPENDENT,
+            ControllerName.PPO_SHARED,
+            ControllerName.PPO_NEIGHBORS,
+        )
+        if grid and scenario.layout is not NetworkLayout.GRID_2X2:
+            raise ValueError(f"{kind.value} is evaluated on the 2x2")
+        if not grid and scenario.layout is not NetworkLayout.SINGLE:
             raise ValueError("PPO is evaluated on the single-intersection environment")
         if not checkpoints:
             raise ValueError(f"{kind.value} evaluation needs at least one checkpoint")
@@ -150,9 +164,10 @@ def _evaluate_learned(
             )
         interval = int(sidecar["decision_interval_s"])
         obs_dim = sidecar.get("observation_dim")
-        if obs_dim != OBS_DIM:
+        expected_dim = GRID_OBS_DIM if kind is ControllerName.PPO_NEIGHBORS else OBS_DIM
+        if obs_dim != expected_dim:
             raise ValueError(
-                f"{checkpoint} observation_dim is {obs_dim}, this environment is {OBS_DIM}. "
+                f"{checkpoint} observation_dim is {obs_dim}, expected {expected_dim}. "
                 "Retrain the checkpoint. The Milestone 3 zips do not see green elapsed time."
             )
         if kind is ControllerName.PPO_SCRATCH:
@@ -161,18 +176,50 @@ def _evaluate_learned(
             if sidecar.get("algorithm") != ALGORITHM:
                 raise ValueError(f"{checkpoint} is not a {ALGORITHM} checkpoint")
             model = ScratchPolicy.load(checkpoint)
+        elif kind in (
+            ControllerName.PPO_INDEPENDENT,
+            ControllerName.PPO_SHARED,
+            ControllerName.PPO_NEIGHBORS,
+        ):
+            from signalflow.ppo_grid import GridPolicy
+
+            model = GridPolicy.load(checkpoint)
+            if sidecar.get("algorithm") != kind.value:
+                raise ValueError(f"{checkpoint} is {sidecar.get('algorithm')}, not {kind.value}")
+            if model.neighbors != (kind is ControllerName.PPO_NEIGHBORS):
+                raise ValueError(f"{checkpoint} neighbor flag does not match {kind.value}")
+            if model.obs_dim != obs_dim:
+                raise ValueError(
+                    f"{checkpoint} network observes {model.obs_dim}, sidecar says {obs_dim}"
+                )
         else:
             model = load_policy(checkpoint)
         scores: list[SeedScore] = []
         for seed in seeds:
-            trips = run_policy_episode(
-                model,
-                scenario,
-                seed,
-                work_dir / f"seed-{sidecar['algorithm_seed']}" / str(seed.value),
-                decision_interval_s=interval,
-                deterministic=deterministic,
-            )
+            episode_dir = work_dir / f"seed-{sidecar['algorithm_seed']}" / str(seed.value)
+            if kind in (
+                ControllerName.PPO_INDEPENDENT,
+                ControllerName.PPO_SHARED,
+                ControllerName.PPO_NEIGHBORS,
+            ):
+                from signalflow.ppo_grid import run_grid_episode
+
+                trips = run_grid_episode(
+                    model,
+                    scenario,
+                    seed,
+                    episode_dir,
+                    decision_interval_s=interval,
+                )
+            else:
+                trips = run_policy_episode(
+                    model,
+                    scenario,
+                    seed,
+                    episode_dir,
+                    decision_interval_s=interval,
+                    deterministic=deterministic,
+                )
             scores.append(_score(kind, scenario, seed, trips))
         digest = sha256_file(checkpoint)
         runs.append(

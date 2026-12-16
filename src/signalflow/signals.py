@@ -151,13 +151,21 @@ def schedule(
     return tuple(shown)
 
 
-def min_green_open(state: SignalState) -> bool:
-    """True when a request to leave this green would be honored.
+def min_green_open(state: SignalState, horizon_s: int = 1) -> bool:
+    """True when a request held for ``horizon_s`` seconds would leave this green.
 
-    Yellow already passed the minimum, so the flag stays true, and
-    ``in_transition`` tells the agent the request waits until yellow ends.
+    The state machine steps one second at a time, so the default horizon is
+    one second. A controller holds one action for a whole decision. The
+    switch can fall in the middle of that window. A one-second check says
+    the switch is still illegal at the decision that actually ends a 10 s
+    green, and the phase bit is then the only feature that differs from the
+    start of the green by a large amount. Yellow already passed the minimum,
+    so the flag stays true, and ``in_transition`` tells the agent the request
+    waits until yellow ends.
     """
 
+    if type(horizon_s) is not int or horizon_s < 1:
+        raise ValueError("horizon_s must be a positive int")
     if isinstance(state, Changing):
         return True
-    return state.elapsed_s + 1 >= MIN_GREEN_S
+    return state.elapsed_s + horizon_s >= MIN_GREEN_S

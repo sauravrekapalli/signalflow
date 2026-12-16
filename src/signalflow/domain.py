@@ -47,6 +47,9 @@ class ControllerName(Enum):
     RANDOM = "random"
     PPO = "ppo"
     PPO_SCRATCH = "ppo_scratch"
+    PPO_INDEPENDENT = "ppo_independent"
+    PPO_SHARED = "ppo_shared"
+    PPO_NEIGHBORS = "ppo_neighbors"
 
 
 class GreenPhase(Enum):

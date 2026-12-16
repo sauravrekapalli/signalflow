@@ -1,0 +1,84 @@
+{
+  "algorithm": "ppo_independent",
+  "algorithm_seed": 3,
+  "decision_interval_s": 5,
+  "demand_pool": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "git_commit": "ecd07aabd8a8fdf8f0614690210043ee203f8c67",
+  "hyperparameters": {
+    "adam_eps": 1e-05,
+    "batch_size": 256,
+    "clip_range": 0.2,
+    "device": "cpu",
+    "ent_coef": 0.01,
+    "gae_lambda": 0.95,
+    "gamma": 0.99,
+    "learning_rate": 0.0003,
+    "learning_rate_schedule": "constant",
+    "max_grad_norm": 0.5,
+    "n_envs": 5,
+    "n_epochs": 10,
+    "n_steps": 1024,
+    "neighbors": false,
+    "net_arch": [
+      64,
+      64
+    ],
+    "normalize_advantage": true,
+    "reward": "time_loss",
+    "reward_norm": "return_std",
+    "shared": false,
+    "value_clip": null,
+    "vf_coef": 0.5
+  },
+  "neighbors": false,
+  "observation_dim": 13,
+  "requested_timesteps": 153600,
+  "return_scale": {
+    "clip": 10.0,
+    "count": [
+      153600.0001,
+      153600.0001,
+      153600.0001,
+      153600.0001
+    ],
+    "gamma": 0.99,
+    "mean": [
+      -1565.2264128693246,
+      -1539.8551774155387,
+      -1503.7641641563869,
+      -1510.112202020166
+    ],
+    "shared": false,
+    "var": [
+      804001.1452641381,
+      814943.9368031081,
+      671391.6388770817,
+      853926.5162398453
+    ]
+  },
+  "scenario": "grid_2x2-rush_ew",
+  "schema": 1,
+  "shared": false,
+  "total_timesteps": 153600
+}

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from signalflow.curves import plot_checkpoint_dir, plot_overlay
+from signalflow.curves import plot_arms, plot_checkpoint_dir, plot_overlay
 from signalflow.domain import (
     ControllerName,
     DemandName,
@@ -116,11 +116,17 @@ def evaluate(argv: list[str] | None = None) -> None:
         else (ControllerName(args.controller),)
     )
     checkpoints = tuple(args.checkpoint)
-    learned = {ControllerName.PPO, ControllerName.PPO_SCRATCH}
+    learned = {
+        ControllerName.PPO,
+        ControllerName.PPO_SCRATCH,
+        ControllerName.PPO_INDEPENDENT,
+        ControllerName.PPO_SHARED,
+        ControllerName.PPO_NEIGHBORS,
+    }
     if any(kind in learned for kind in kinds) and not checkpoints:
         kind = next(kind for kind in kinds if kind in learned)
         default_dir = _checkpoint_dir(kind, spec.name)
-        pattern = "seed-*.pt" if kind is ControllerName.PPO_SCRATCH else "seed-*.zip"
+        pattern = "seed-*.zip" if kind is ControllerName.PPO else "seed-*.pt"
         checkpoints = tuple(sorted(default_dir.glob(pattern)))
         if not checkpoints:
             parser.error(f"no checkpoints in {default_dir}")
@@ -151,48 +157,92 @@ def evaluate(argv: list[str] | None = None) -> None:
 
 def train(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Train PPO on one single-intersection scenario. Train seeds only."
+        description="Train PPO on one scenario. Grid arms are the 2x2 only."
     )
     parser.add_argument("--scenario", required=True)
-    parser.add_argument("--algorithm", choices=("sb3", "scratch"), default="sb3")
-    parser.add_argument("--timesteps", type=int, default=TOTAL_TIMESTEPS)
+    parser.add_argument(
+        "--algorithm",
+        choices=("sb3", "scratch", "independent", "shared", "neighbors"),
+        default="sb3",
+    )
+    parser.add_argument("--timesteps", type=int)
     parser.add_argument("--seed", type=int, action="append", dest="seeds")
     parser.add_argument("--n-envs", type=int, default=N_ENVS)
     parser.add_argument("--n-steps", type=int, default=N_STEPS)
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
-    parser.add_argument("--reward", choices=("delta", "level"), default="delta")
+    parser.add_argument("--reward", choices=("delta", "level", "time_loss"), default="delta")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
-    if spec.layout is not NetworkLayout.SINGLE:
+    grid_algorithm = args.algorithm in ("independent", "shared", "neighbors")
+    if grid_algorithm and spec.layout is not NetworkLayout.GRID_2X2:
+        parser.error("independent, shared, and neighbors train on the 2x2")
+    if not grid_algorithm and spec.layout is not NetworkLayout.SINGLE:
         parser.error("PPO trains on a single-intersection scenario")
+    if grid_algorithm and args.reward != "time_loss":
+        parser.error("the grid arms use the time-loss reward")
     try:
-        algorithm_seeds = (
-            default_algorithm_seeds()
-            if not args.seeds
-            else tuple(TrainSeed(value) for value in args.seeds)
-        )
+        if args.seeds:
+            algorithm_seeds = tuple(TrainSeed(value) for value in args.seeds)
+        elif grid_algorithm:
+            from signalflow.ppo_grid import grid_algorithm_seeds
+
+            algorithm_seeds = grid_algorithm_seeds()
+        else:
+            algorithm_seeds = default_algorithm_seeds()
     except (TypeError, ValueError) as exc:
         parser.error(str(exc))
+    timesteps = args.timesteps
+    if timesteps is None:
+        from signalflow.ppo_grid import GRID_TOTAL_TIMESTEPS
+
+        timesteps = GRID_TOTAL_TIMESTEPS if grid_algorithm else TOTAL_TIMESTEPS
     if args.algorithm == "scratch":
         from signalflow.ppo_scratch import train_scratch
 
         default_root = Path("checkpoints/ppo_scratch")
         trainer = train_scratch
+        written = trainer(
+            spec,
+            args.out_dir if args.out_dir is not None else default_root / spec.name,
+            algorithm_seeds=algorithm_seeds,
+            total_timesteps=timesteps,
+            n_envs=args.n_envs,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+            reward=args.reward,
+        )
+    elif grid_algorithm:
+        from signalflow.ppo_grid import train_grid
+
+        kind = {
+            "independent": ControllerName.PPO_INDEPENDENT,
+            "shared": ControllerName.PPO_SHARED,
+            "neighbors": ControllerName.PPO_NEIGHBORS,
+        }[args.algorithm]
+        default_root = _checkpoint_dir(kind, spec.name)
+        written = train_grid(
+            spec,
+            args.out_dir if args.out_dir is not None else default_root,
+            kind,
+            algorithm_seeds=algorithm_seeds,
+            total_timesteps=timesteps,
+            n_envs=args.n_envs,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+        )
     else:
         default_root = Path("checkpoints/ppo")
-        trainer = train_scenario
-    out_dir = args.out_dir if args.out_dir is not None else default_root / spec.name
-    written = trainer(
-        spec,
-        out_dir,
-        algorithm_seeds=algorithm_seeds,
-        total_timesteps=args.timesteps,
-        n_envs=args.n_envs,
-        n_steps=args.n_steps,
-        batch_size=args.batch_size,
-        reward=args.reward,
-    )
+        written = train_scenario(
+            spec,
+            args.out_dir if args.out_dir is not None else default_root / spec.name,
+            algorithm_seeds=algorithm_seeds,
+            total_timesteps=timesteps,
+            n_envs=args.n_envs,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+            reward=args.reward,
+        )
     for path in written:
         print(path)
 
@@ -204,19 +254,34 @@ def report(argv: list[str] | None = None) -> None:
         )
     )
     parser.add_argument("--records", type=Path, default=Path("results/records"))
+    parser.add_argument("--scenario-prefix", default=None)
     parser.add_argument("--checkpoints", type=Path, default=Path("checkpoints/ppo"))
     parser.add_argument("--scratch-checkpoints", type=Path, default=Path("checkpoints/ppo_scratch"))
+    parser.add_argument(
+        "--arm",
+        action="append",
+        default=[],
+        help="label=checkpoint directory, repeated. Draws those arms on one figure per scenario.",
+    )
     parser.add_argument("--figures", type=Path, default=Path("results/figures"))
     parser.add_argument("--write-figures", action="store_true")
     args = parser.parse_args(argv)
     records = load_records(args.records)
+    if args.scenario_prefix:
+        records = tuple(
+            record for record in records if record.scenario.startswith(args.scenario_prefix)
+        )
     print(render_table(records))
     training = render_training_seeds(records)
     if training:
         print()
         print(training)
     if args.write_figures:
-        if args.scratch_checkpoints.is_dir():
+        if args.arm:
+            arms = tuple(_arm(parser, item) for item in args.arm)
+            for path in plot_arms(arms, args.figures):
+                print(f"wrote {path}")
+        elif args.scratch_checkpoints.is_dir():
             for path in plot_overlay(args.checkpoints, args.scratch_checkpoints, args.figures):
                 print(f"wrote {path}")
         else:
@@ -306,8 +371,23 @@ def _fixed_time(seed: EvalSeed, work_root: Path) -> None:
 
 
 def _checkpoint_dir(kind: ControllerName, scenario_name: str) -> Path:
-    root = "checkpoints/ppo_scratch" if kind is ControllerName.PPO_SCRATCH else "checkpoints/ppo"
-    return Path(root) / scenario_name
+    roots = {
+        ControllerName.PPO: "checkpoints/ppo",
+        ControllerName.PPO_SCRATCH: "checkpoints/ppo_scratch",
+        ControllerName.PPO_INDEPENDENT: "checkpoints/ppo_independent",
+        ControllerName.PPO_SHARED: "checkpoints/ppo_shared",
+        ControllerName.PPO_NEIGHBORS: "checkpoints/ppo_neighbors",
+    }
+    return Path(roots[kind]) / scenario_name
+
+
+def _arm(parser: argparse.ArgumentParser, text: str) -> tuple[str, Path]:
+    if "=" not in text:
+        parser.error(f"--arm must be label=directory, got {text!r}")
+    label, directory = text.split("=", 1)
+    if not label or not directory:
+        parser.error(f"--arm must be label=directory, got {text!r}")
+    return label, Path(directory)
 
 
 def _scenario(parser: argparse.ArgumentParser, name: str):

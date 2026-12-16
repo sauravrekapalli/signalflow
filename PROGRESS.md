@@ -122,4 +122,18 @@ The M2 Pro run is the table now in `results/heldout.md`. Balanced PPO is still 7
 
 ## 2026-12-16, Milestone 4
 
-PPO is reimplemented in `ppo_scratch.py`. The hyperparameters are the Milestone 3 ones. On CartPole-v1, seed 0, 80,896 environment steps, the mean return over 20 deterministic episodes is 490.6. The training curve in `results/figures/cartpole-ppo-scratch.png` is the sampled return and is lower at the end than that evaluation. `scripts/run_m4_mac.sh` is the traffic run. This notebook does not invent the held-out `ppo_scratch` rows.
+PPO is reimplemented in `ppo_scratch.py`. The hyperparameters are the Milestone 3 ones. On CartPole-v1, seed 0, 80,896 environment steps, the mean return over 20 deterministic episodes is 490.6. The training curve in `results/figures/cartpole-ppo-scratch.png` is the sampled return and is lower at the end than that evaluation. `scripts/run_m4_mac.sh` is the traffic run. `results/heldout.md` is that run: balanced `ppo_scratch` is 7.525 s on every training seed, the same as `fixed_tuned` and the Stable-Baselines3 policy. Rush seeds are 8.343, 8.363, and 8.890, so the headline is 8.532 s (sample standard deviation 0.310) against `fixed_tuned` at 7.675 s. Mean p95 is 19.418 s against 20.658 s. No rush seed beat `fixed_tuned` on the mean.
+
+## 2026-12-16, Milestone 5
+
+The 2x2 environment controls all four lights. Each agent is paid the time loss on the lanes it owns. The first training used the waiting delta on the incoming lanes only. Independent PPO trains four policies. Shared PPO trains one policy on the four agents' transitions in one update. The neighbor arm is that shared policy plus each neighbor's queue, and nothing else. The step budget is 49,152 on every arm, from a Linux timing of one rollout, so the eighteen seeds fit the Mac. `results/heldout.md` stays the single-intersection table.
+
+`results/heldout_grid.md` is the waiting-reward retrain: 153,600 steps, seeds 0 through 4, `wall_seconds=5964`. On balanced, every seed of every arm is 20.423 s (p95 31.458 s, std 0). That is the 10 s plan. The waiting delta prefers it. A 30 s green has lower tripinfo timeLoss and much higher waiting.
+
+The grid reward is now the time loss on every lane the junction owns, including the junction interior and the exits. On held-out seed 900000000 the 10 s plan scores reward sum -41524.243 against a tripinfo sum of 41491.550. The 30 s plan scores -39653.067 against 39622.720. The 30 s plan is better on both, and the two sums differ by about 0.08%.
+
+`results/heldout_grid_timeloss.md` is the retrain on that reward: 153,600 steps, seeds 0 through 4, `wall_seconds=8289`. On balanced, every seed of every arm is still 20.423 s (p95 31.458 s, std 0). Shared seed 0 switched on every decision of held-out seed 900000000. On rush, independent is 20.852 s on every seed (p95 110.706 s). Shared is 13.787 s (std 0.446) and neighbors is 15.010 s (std 1.337). Neighbor queues did not beat the shared policy. No arm's mean beat `fixed_tuned` at 12.631 s. The waiting-reward rush policies were better on the mean and on the p95.
+
+The waiting-reward rush numbers, for the comparison, are independent 13.025 s (std 0.371), shared 13.190 s (std 0.248), and neighbors 13.531 s (std 0.290). Mean p95 is 29.328 s, 29.500 s, and 30.096 s. Those weight files are not in the tree. The records store their sha256 and `total_timesteps` 153600. The unnormalized time-loss weights are in the tree.
+
+The value head on that run is a constant (-475.76, std 0) and the explained variance is about 0. Training now divides the grid reward by the running std of the discounted return. A shared smoke of 65,536 steps, seed 0, on held-out seed 900000000 switched on 0.717 of balanced decisions and scored 9.641 s mean (p95 21.35 s) against the 10 s plan's 20.210 s on that seed. `scripts/run_m5_norm_mac.sh` is the full retrain. It has not been scored.
