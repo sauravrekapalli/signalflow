@@ -46,6 +46,7 @@ class ControllerName(Enum):
     MAX_PRESSURE = "max_pressure"
     RANDOM = "random"
     PPO = "ppo"
+    PPO_SCRATCH = "ppo_scratch"
 
 
 class GreenPhase(Enum):

@@ -53,11 +53,11 @@ uv run signalflow-baselines
 
 The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 2. That search is not part of the test run. The frozen plans are in `src/signalflow/tuned_plans.py`.
 
-The full PPO training and the held-out comparison are `scripts/run_m3_5_mac.sh`. It trains both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores every baseline and the checkpoints on the five held-out seeds. The observation includes how long the current green has already run. Checkpoints from the earlier script do not. CI runs a short smoke training instead of that script. [DESIGN.md](DESIGN.md) records why the balanced policy matched tuned fixed-time, and why the reward and the budget were left as they were.
+The full comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--algorithm scratch`) on both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores the baselines, the Stable-Baselines3 checkpoints already in `checkpoints/ppo`, and the new checkpoints on the five held-out seeds. CI runs a short smoke training instead of that script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and records why the balanced Stable-Baselines3 policy matched tuned fixed-time.
 
 ## Results
 
-`results/heldout.md` in this tree is the Milestone 3 run. After `scripts/run_m3_5_mac.sh`, that file, `results/records/`, and `results/figures/` are the new run. Commit those files. Do not retype the numbers.
+`results/heldout.md` in this tree is the Milestone 3.5 run. It has no `ppo_scratch` rows. After `scripts/run_m4_mac.sh`, that file, `results/records/`, and `results/figures/` include the from-scratch agent and the overlay of the two learning curves. Commit those files. Do not retype the numbers. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
 
 ## Layout
 
@@ -73,10 +73,11 @@ The full PPO training and the held-out comparison are `scripts/run_m3_5_mac.sh`.
 | `src/signalflow/env.py` | The single-intersection Gymnasium environment |
 | `src/signalflow/tuned_plans.py` | Plans selected on the train seeds |
 | `src/signalflow/ppo_config.py` | Frozen PPO hyperparameters |
-| `src/signalflow/train.py` | PPO training on train seeds |
+| `src/signalflow/train.py` | Stable-Baselines3 PPO on train seeds |
+| `src/signalflow/ppo_scratch.py` | The same PPO, in plain PyTorch |
 | `src/signalflow/harness.py` | Held-out evaluation and the JSON record |
 | `src/signalflow/cli.py` | Inspect, baselines, train, eval, and the report |
-| `scripts/run_m3_5_mac.sh` | Retrain PPO with the green clock, then held-out eval |
+| `scripts/run_m4_mac.sh` | Train `ppo_scratch`, then held-out eval against the baselines and SB3 |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

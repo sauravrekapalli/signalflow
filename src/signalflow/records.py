@@ -24,6 +24,7 @@ _CONTROLLER_ORDER = {
     "max_pressure": 2,
     "random": 3,
     "ppo": 4,
+    "ppo_scratch": 5,
 }
 
 _SPREAD_LABEL = {
@@ -166,18 +167,22 @@ def render_table(records: tuple[EvalRecord, ...] | list[EvalRecord]) -> str:
 
 
 def render_training_seeds(records: tuple[EvalRecord, ...] | list[EvalRecord]) -> str:
-    """One row per PPO training seed. The mean is across the held-out demand seeds."""
+    """One row per learned checkpoint. The mean is across the held-out demand seeds."""
 
     lines = [
-        "| Scenario | Training seed | Mean delay (s) | std | 95% CI "
+        "| Scenario | Controller | Training seed | Mean delay (s) | std | 95% CI "
         "| Mean p95 (s) | Mean throughput |",
-        "| --- | ---: | ---: | ---: | --- | ---: | ---: |",
+        "| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |",
     ]
     found = False
     for record in sorted(
-        records, key=lambda item: (item.scenario, _controller_rank(item.controller))
+        records,
+        key=lambda item: (
+            item.scenario,
+            _controller_rank(item.controller),
+        ),
     ):
-        if record.controller != "ppo":
+        if not record.runs:
             continue
         for run in record.runs:
             found = True
@@ -187,6 +192,7 @@ def render_training_seeds(records: tuple[EvalRecord, ...] | list[EvalRecord]) ->
                 + " | ".join(
                     (
                         record.scenario,
+                        record.controller,
                         str(run.algorithm_seed),
                         _fmt(block.mean_time_loss_s),
                         _fmt(block.std_time_loss_s),

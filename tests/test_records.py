@@ -117,7 +117,7 @@ def test_table_is_rendered_from_the_record() -> None:
     assert "3 training seeds" in table
     assert "5 demand seeds" in table
     seeds = render_training_seeds([ppo, _record()])
-    assert "| single-balanced | 0 | 8.000 |" in seeds
+    assert "| single-balanced | ppo | 0 | 8.000 |" in seeds
     assert "fixed_tuned" not in seeds
 
 

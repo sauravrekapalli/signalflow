@@ -1,0 +1,6 @@
+{
+  "deterministic": true,
+  "episodes": 20,
+  "mean_return": 490.6,
+  "timesteps": 80896
+}

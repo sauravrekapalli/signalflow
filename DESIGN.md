@@ -333,6 +333,102 @@ The config hash is the first 16 hex characters of the SHA-256 of the experiment 
 
 Trackio would ship the curves to a Hugging Face Space. This repo has to regenerate the table and the figures with no token, including in CI. The curve JSON next to each checkpoint is what `curves.plot_scenario` draws. The PNG in `results/figures/` is that plot. A second CSV copy would be another source of the same numbers, so there is not one.
 
+## PPO from scratch
+
+`src/signalflow/ppo_scratch.py` is the same algorithm as the Stable-Baselines3 run, written so each equation is one function. Nothing in that file imports `stable_baselines3`. The harness calls it as the controller `ppo_scratch`. The published traffic budget, reward, decision interval, and hyperparameters are the ones in `ppo_config.py`. This section did not change them, and it did not look at seeds 900000000 through 900000004.
+
+### Two networks, not one trunk
+
+Stable-Baselines3 treats a list `net_arch` of `(64, 64)` as two networks: one for the policy and one for the value, each with those widths. A shared trunk would be a different model, so the comparison with the Milestone 3 checkpoints would not be the same function. `ActorCritic.__init__` builds both at lines 172–175. Each hidden linear layer is orthogonally initialized with gain √2 and then a tanh (`_mlp`, lines 781–790). The policy head uses gain 0.01 and the value head uses gain 1 (lines 176–177), which is the Stable-Baselines3 scheme. A small policy head starts near a uniform categorical, so the first updates are not a random one-hot.
+
+The action distribution is a categorical over the two phases. `act` (lines 182–188) samples during collection and returns `log π(a|s)` and `V(s)`. `evaluate` (lines 190–196) recomputes those for the actions already in the buffer, which is what the ratio needs.
+
+### What a rollout stores
+
+`_collect` (line 493) steps `n_envs` environments for `n_steps` and stores, for each time and each environment, the observation, the sampled action, its log probability, the reward, and `V(s_t)`.
+
+Gymnasium's default autoreset throws away the action on the step after an episode ends. These vector environments use `AutoresetMode.SAME_STEP` (`_signal_vector`, lines 716–724). The step that ends the episode returns the real reward, and `info["final_obs"]` is the state the episode ended in. The observation returned for the next step is already the next episode. The bootstrap must use `final_obs`, not that reset observation.
+
+`SignalEnv` sets `terminated` only for a true end and `truncated` for the time limit. On this environment the hour is a truncation, so `terminated` is false and `truncated` is true. CartPole falls over, which is a termination.
+
+The buffer distinguishes the two with two arrays:
+
+- `continues[t] = 0` when the episode ended, whether it terminated or hit the time limit (line 527). The next row is a new episode, so the advantage must not carry across.
+- `bootstrap[t]` is the value of the state after the transition. A true terminal writes 0 (lines 530–531). A truncation writes `V(s_T)` from `final_obs` (lines 532–536). A step that continues is filled with `V(s_{t+1})`, which is the value already stored for the next row (lines 556–558), except the last row of the rollout, which needs one extra forward pass (lines 549–555).
+
+Stable-Baselines3 does the same thing by adding `γ V(s_T)` into the last reward and then treating the step as done. The arrays here are the same numbers, and a unit test can see the truncation case without a vector environment.
+
+### Generalized advantage
+
+For one environment, with `c_t = continues[t]`:
+
+```
+δ_t = r_t + γ * bootstrap_t − V_t
+A_t = δ_t + γ λ c_t A_{t+1}
+G_t = A_t + V_t
+```
+
+`A_{T}` is `δ_T` because `c_T` is 0. `generalized_advantage` walks backward and implements those three lines at lines 83–87. `γ` is 0.99 and `λ` is 0.95, from `ppo_config.py`.
+
+`tests/test_ppo_math.py` checks a three-step hand example with `γ = λ = 0.5`. The true-terminal advantages are 0.96875, 0.875, and 0.5. Replacing the last bootstrap with `V(s_T) = 2` moves them to 1.03125, 1.125, and 1.5. Two one-step episodes that both terminate stay at advantage 1; a carry that leaked across the boundary would have made the first one 1.25.
+
+The return `G_t` is the regression target for the value. It is not the undiscounted episode return.
+
+### The update
+
+`_update` (line 571) flattens the rollout and takes `K = 10` passes of minibatches of 256. The rollout length is `n_steps * n_envs = 4096`, which 256 divides. A smaller smoke budget has to divide too (`_check_budget`, lines 810–819).
+
+On each minibatch the advantages are centered and divided by their sample standard deviation plus `1e-8` (lines 612–613). `torch.std` is the unbiased standard deviation, which is what Stable-Baselines3 uses. The normalization is per minibatch, not once for the whole rollout.
+
+Let `r = π_new(a|s) / π_old(a|s) = exp(log π_new − log π_old)` (line 615). The clipped surrogate, as a loss to minimize, is
+
+```
+L_π = −mean( min(r A, clip(r, 1−ε, 1+ε) A) )
+```
+
+with `ε = 0.2`. That is `policy_loss`, lines 105–108. The clip fraction, line 109, is the share of ratios outside `[1−ε, 1+ε]`. The unit test builds four ratios. A ratio of 2 with a positive advantage is cut to 1.2. A ratio of 2 with a negative advantage is left at 2, because the unclipped term is already the worse one and the minimum does not pick the clip. The mean of those four minima is −0.275, so the loss is 0.275.
+
+The value loss is mean squared error against `G_t` (`value_loss`, line 134). Stable-Baselines3 can also clip the value toward the rollout prediction. Its default `clip_range_vf` is `None`, so this run passes `clip=None` (line 620). The function still implements the clip, at line 133, and the unit test checks it: a prediction that jumps from 0 to 10 with a clip of 0.2 is scored as if it had moved only to 0.2.
+
+The entropy bonus is the mean categorical entropy. The loss that is differentiated (line 621) is
+
+```
+L = L_π − c_ent * mean(H) + c_v * L_V
+```
+
+with `c_ent = 0.01` and `c_v = 0.5`. Subtracting the entropy is the bonus. Stable-Baselines3 stores `entropy_loss = −mean(H)` and adds `c_ent * entropy_loss`, which is the same gradient. The curve logs the positive entropy (line 634), not that negated quantity.
+
+Gradients are clipped to a global norm of 0.5 (line 624) and the optimizer is Adam with learning rate `3e-4` and `eps = 1e-5` (line 408). The learning rate is a constant. Stable-Baselines3 anneals only when the learning rate is a schedule; the Milestone 3 config passes a float, so this run does not anneal either. There is no `target_kl` early stop. That default is off there too.
+
+### What gets logged
+
+Each update records:
+
+| Name | Where | Definition |
+| --- | --- | --- |
+| `policy_loss` | line 636 | Mean of `L_π` over the minibatches. |
+| `value_loss` | line 637 | Mean of `L_V`. |
+| `entropy` | line 634 | Mean of `mean(H)`. Positive. |
+| `approx_kl` | lines 148–152, called at 630 | `mean(r − 1 − log r)`, Schulman's approximation of the reverse KL. |
+| `clip_fraction` | line 633 | Mean of the clip fraction. |
+| `explained_variance` | lines 137–145, called at 635 | `1 − Var(G − V) / Var(G)`, using the values from the rollout, not the values after the update. If `Var(G)` is 0 the function returns 0, so the JSON stays valid. Stable-Baselines3 would report NaN in that case. |
+
+### Where this copy differs from the library
+
+The minimized loss, the clip, the advantage normalization, the optimizer, the network sizes, and the hyperparameters match. These do not:
+
+- The checkpoint is `seed-N.pt` plus `seed-N.json`, not a zip. `ScratchPolicy.load` does not call `PPO.load`.
+- The logged entropy is positive. The library's `entropy_loss` is the negation of that.
+- Explained variance is 0 when every return in the rollout is equal. The library returns NaN.
+- Value clipping exists in `value_loss` and is off, which is the library default. The sidecar records `value_clip: null` and `learning_rate_schedule: "constant"`.
+- Truncation bootstrapping is an explicit value array instead of a reward rewrite. The GAE numbers are the same.
+
+### CartPole, then the traffic script
+
+CartPole-v1 is the check that the loop can solve a known discrete problem. The run used the same learning rate, epochs, clip, entropy coefficient, value coefficient, gradient clip, discount, GAE λ, and 64×64 networks. The rollout is shorter because a CartPole episode is at most 500 steps: 8 environments, 128 steps, minibatches of 256. The request was 80,000 steps. A rollout finishes, so the file records 80,896. After training, 20 deterministic episodes (argmax, not a sample) averaged 490.6. The solve line people quote is about 475. The figure `results/figures/cartpole-ppo-scratch.png` is the stochastic training return, smoothed. It climbs through the budget and the last training episodes are shorter than the peak. That plot is not the 490.6. The 490.6 is `results/cartpole/summary.json`.
+
+The traffic agent is the same loop on `SignalEnv`: 13-float observation, delta reward, a decision every 5 s, 150,000 steps, algorithm seeds 0, 1, and 2, scenarios `single-balanced` and `single-rush_ew`. This machine ran a 128-step smoke (`tests/test_ppo_scratch_smoke.py`), not that budget. `scripts/run_m4_mac.sh` trains both scenarios at once (4 environments each, 8 SUMO processes), scores the baselines, the existing Stable-Baselines3 checkpoints, and `ppo_scratch` on the five held-out seeds, and rewrites `results/heldout.md` plus the overlay figures. `results/heldout.md` in the tree is still the Milestone 3.5 table. The script fills the scratch rows. Do not type them in.
+
 ## What this milestone does not do
 
 It does not build the multi-agent 2x2 environment or feed neighbor queues into the observation. It does not re-implement PPO. It does not claim that coordination helps. The tuned plan is still a fixed schedule per scenario. Incident scenarios are still out of scope. A result in which PPO loses to tuned fixed-time or to max-pressure is a result. Say so from `results/heldout.md` after the Mac run. Do not fill that table from memory.

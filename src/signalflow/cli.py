@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from signalflow.curves import plot_checkpoint_dir
+from signalflow.curves import plot_checkpoint_dir, plot_overlay
 from signalflow.domain import (
     ControllerName,
     DemandName,
@@ -116,9 +116,12 @@ def evaluate(argv: list[str] | None = None) -> None:
         else (ControllerName(args.controller),)
     )
     checkpoints = tuple(args.checkpoint)
-    if ControllerName.PPO in kinds and not checkpoints:
-        default_dir = Path("checkpoints/ppo") / spec.name
-        checkpoints = tuple(sorted(default_dir.glob("seed-*.zip")))
+    learned = {ControllerName.PPO, ControllerName.PPO_SCRATCH}
+    if any(kind in learned for kind in kinds) and not checkpoints:
+        kind = next(kind for kind in kinds if kind in learned)
+        default_dir = _checkpoint_dir(kind, spec.name)
+        pattern = "seed-*.pt" if kind is ControllerName.PPO_SCRATCH else "seed-*.zip"
+        checkpoints = tuple(sorted(default_dir.glob(pattern)))
         if not checkpoints:
             parser.error(f"no checkpoints in {default_dir}")
 
@@ -129,7 +132,7 @@ def evaluate(argv: list[str] | None = None) -> None:
                 spec,
                 HELDOUT_SEEDS,
                 work_root / spec.name / kind.value,
-                checkpoints=checkpoints if kind is ControllerName.PPO else (),
+                checkpoints=checkpoints if kind in learned else (),
             )
             path = save_evaluation(record, args.out_dir)
             print(
@@ -151,6 +154,7 @@ def train(argv: list[str] | None = None) -> None:
         description="Train PPO on one single-intersection scenario. Train seeds only."
     )
     parser.add_argument("--scenario", required=True)
+    parser.add_argument("--algorithm", choices=("sb3", "scratch"), default="sb3")
     parser.add_argument("--timesteps", type=int, default=TOTAL_TIMESTEPS)
     parser.add_argument("--seed", type=int, action="append", dest="seeds")
     parser.add_argument("--n-envs", type=int, default=N_ENVS)
@@ -170,8 +174,16 @@ def train(argv: list[str] | None = None) -> None:
         )
     except (TypeError, ValueError) as exc:
         parser.error(str(exc))
-    out_dir = args.out_dir if args.out_dir is not None else Path("checkpoints/ppo") / spec.name
-    written = train_scenario(
+    if args.algorithm == "scratch":
+        from signalflow.ppo_scratch import train_scratch
+
+        default_root = Path("checkpoints/ppo_scratch")
+        trainer = train_scratch
+    else:
+        default_root = Path("checkpoints/ppo")
+        trainer = train_scenario
+    out_dir = args.out_dir if args.out_dir is not None else default_root / spec.name
+    written = trainer(
         spec,
         out_dir,
         algorithm_seeds=algorithm_seeds,
@@ -193,6 +205,7 @@ def report(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--records", type=Path, default=Path("results/records"))
     parser.add_argument("--checkpoints", type=Path, default=Path("checkpoints/ppo"))
+    parser.add_argument("--scratch-checkpoints", type=Path, default=Path("checkpoints/ppo_scratch"))
     parser.add_argument("--figures", type=Path, default=Path("results/figures"))
     parser.add_argument("--write-figures", action="store_true")
     args = parser.parse_args(argv)
@@ -203,8 +216,12 @@ def report(argv: list[str] | None = None) -> None:
         print()
         print(training)
     if args.write_figures:
-        for path in plot_checkpoint_dir(args.checkpoints, args.figures):
-            print(f"wrote {path}")
+        if args.scratch_checkpoints.is_dir():
+            for path in plot_overlay(args.checkpoints, args.scratch_checkpoints, args.figures):
+                print(f"wrote {path}")
+        else:
+            for path in plot_checkpoint_dir(args.checkpoints, args.figures):
+                print(f"wrote {path}")
 
 
 def _baselines(work_root: Path) -> None:
@@ -286,6 +303,11 @@ def _fixed_time(seed: EvalSeed, work_root: Path) -> None:
             f" {result.config_hash}"
         )
         print(f"  git_commit: {result.git_commit}")
+
+
+def _checkpoint_dir(kind: ControllerName, scenario_name: str) -> Path:
+    root = "checkpoints/ppo_scratch" if kind is ControllerName.PPO_SCRATCH else "checkpoints/ppo"
+    return Path(root) / scenario_name
 
 
 def _scenario(parser: argparse.ArgumentParser, name: str):
