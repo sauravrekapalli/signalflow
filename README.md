@@ -54,24 +54,35 @@ On balanced demand, SB3 and scratch match the tuned plan at 7.525 s. Max-pressur
 
 ### 2x2 grid
 
-`results/heldout_grid_timeloss_norm.md` is not on this branch. The cells below stay TODO until that file is committed. `scripts/make_figures.py` skips `docs/figures/grid.png` while the file is missing.
+These rows are the summary table in `results/heldout_grid_timeloss_norm.md`. Baseline std is across the five demand seeds. PPO std is across the five training seeds. The reward during training was time loss divided by the running return standard deviation.
 
-| Scenario | Controller | Mean timeLoss (s) | std | Mean p95 (s) |
-| --- | --- | ---: | ---: | ---: |
-| grid_2x2-balanced | fixed_time | TODO | TODO | TODO |
-| grid_2x2-balanced | fixed_tuned | TODO | TODO | TODO |
-| grid_2x2-balanced | max_pressure | TODO | TODO | TODO |
-| grid_2x2-balanced | random | TODO | TODO | TODO |
-| grid_2x2-balanced | ppo_independent | TODO | TODO | TODO |
-| grid_2x2-balanced | ppo_shared | TODO | TODO | TODO |
-| grid_2x2-balanced | ppo_neighbors | TODO | TODO | TODO |
-| grid_2x2-rush_ew | fixed_time | TODO | TODO | TODO |
-| grid_2x2-rush_ew | fixed_tuned | TODO | TODO | TODO |
-| grid_2x2-rush_ew | max_pressure | TODO | TODO | TODO |
-| grid_2x2-rush_ew | random | TODO | TODO | TODO |
-| grid_2x2-rush_ew | ppo_independent | TODO | TODO | TODO |
-| grid_2x2-rush_ew | ppo_shared | TODO | TODO | TODO |
-| grid_2x2-rush_ew | ppo_neighbors | TODO | TODO | TODO |
+Balanced demand.
+
+| Controller | Mean timeLoss (s) | std | Mean p95 (s) |
+| --- | ---: | ---: | ---: |
+| fixed_time | 19.672 | 0.321 | 37.614 |
+| fixed_tuned | 19.672 | 0.321 | 37.614 |
+| max_pressure | 14.661 | 0.230 | 31.182 |
+| random | 16.644 | 1.044 | 33.350 |
+| ppo_independent | 8.724 | 0.170 | 19.008 |
+| ppo_shared | 9.477 | 0.104 | 22.090 |
+| ppo_neighbors | 8.762 | 0.140 | 19.181 |
+
+Independent is 8.724 s. Neighbors is 8.762 s. Shared is 9.477 s. Max-pressure, the strongest baseline on this scenario, is 14.661 s. The tuned plan matches fixed time at 19.672 s.
+
+East-west rush.
+
+| Controller | Mean timeLoss (s) | std | Mean p95 (s) |
+| --- | ---: | ---: | ---: |
+| fixed_time | 26.875 | 0.660 | 49.234 |
+| fixed_tuned | 12.631 | 0.173 | 34.322 |
+| max_pressure | 21.616 | 2.061 | 45.598 |
+| random | 35.282 | 8.587 | 77.446 |
+| ppo_independent | 10.781 | 0.130 | 36.450 |
+| ppo_shared | 10.704 | 0.089 | 36.813 |
+| ppo_neighbors | 10.673 | 0.156 | 35.714 |
+
+Neighbors is 10.673 s, shared is 10.704 s, and independent is 10.781 s. The tuned plan is 12.631 s. The three arms sit within a tenth of a second of each other. Their p95 values are 35.714 s, 36.813 s, and 36.450 s. The tuned plan's p95 is 34.322 s.
 
 ## Figures
 
@@ -85,7 +96,9 @@ The error bars are the std column in `results/heldout.md`.
 
 The vertical axis is mean lane waiting time during training, smoothed over 10 episodes. Held-out timeLoss for these seeds is the rush table above.
 
-The 2x2 bar chart is omitted until `results/heldout_grid_timeloss_norm.md` exists.
+![2x2 grid mean timeLoss](docs/figures/grid.png)
+
+The error bars are the std column in `results/heldout_grid_timeloss_norm.md`.
 
 ## What went wrong
 
@@ -93,7 +106,7 @@ The first grid reward was the change in lane waiting time. A 10 s green keeps th
 
 The next grid reward was time loss in seconds, without a running scale. In `results/heldout_grid_timeloss.md` the balanced policies are again 20.423 s. On the shared balanced seed 0 checkpoint, the value head predicted -475.76 at every decision on held-out seed 900000000. The last update had value loss 16940 and explained variance 1.0e-7. [DESIGN.md](DESIGN.md) records that measurement. Advantages were already normalized inside each minibatch. Grid training now divides the reward by the running return standard deviation.
 
-A Mac run then started two grid trainings at once, five SUMO processes each. The port probe closed its socket before SUMO bound the port, so two workers could receive the same port. SUMO quit, and the client retried the dead port for 31 seconds. Neighbors rush wrote no checkpoints. The launch now holds a lock until its own SUMO accepts the connection, and it tries a new port when SUMO has already quit.
+A Mac run then started two grid trainings at once, five SUMO processes each. The port probe closed its socket before SUMO bound the port, so two workers could receive the same port. SUMO quit, and the client retried the dead port for 31 seconds. Neighbors rush wrote no checkpoints. The launch now holds a lock until its own SUMO accepts the connection, and it tries a new port when SUMO has already quit. The rerun with that fix is the 2x2 table above. Balanced policies are no longer at 20.423 s.
 
 ## Reproduce
 
@@ -105,7 +118,7 @@ uv run ruff format --check .
 uv run python scripts/make_figures.py
 ```
 
-`scripts/run_m4_mac.sh` trains scratch PPO on the single intersection and writes `results/heldout.md`. `scripts/run_m5_norm_mac.sh` trains the three grid arms with the return-std scale and writes `results/heldout_grid_timeloss_norm.md`. GitHub Actions runs the tests and the linters. It does not run the Mac scripts.
+`scripts/run_m4_mac.sh` trains scratch PPO on the single intersection and writes `results/heldout.md`. `scripts/run_m5_norm_mac.sh` trains the three grid arms with the return-std scale and writes `results/heldout_grid_timeloss_norm.md`. That run recorded `wall_seconds=2140` in `results/m5_norm.done`. GitHub Actions runs the tests and the linters. It does not run the Mac scripts.
 
 The reasons for the environment and the update are in [DESIGN.md](DESIGN.md). The run log is in [PROGRESS.md](PROGRESS.md).
 

@@ -63,18 +63,24 @@ def _grid_table() -> str:
     return "\n".join(lines) + "\n"
 
 
-def test_readme_quotes_the_held_out_scratch_mean() -> None:
-    text = (_ROOT / "results" / "heldout.md").read_text()
-    rows = _script().summary_rows(text)
-    row = next(
+def test_readme_quotes_the_held_out_means() -> None:
+    script = _script()
+    readme = (_ROOT / "README.md").read_text()
+    single = script.summary_rows((_ROOT / "results" / "heldout.md").read_text())
+    scratch = next(
         item
-        for item in rows
+        for item in single
         if item["Scenario"] == "single-rush_ew" and item["Controller"] == "ppo_scratch"
     )
-    readme = (_ROOT / "README.md").read_text()
-    assert row["Mean delay (s)"] in readme
-    assert "TODO" in readme
-    assert "heldout_grid_timeloss_norm.md" in readme
+    grid = script.summary_rows((_ROOT / "results" / "heldout_grid_timeloss_norm.md").read_text())
+    independent = next(
+        item
+        for item in grid
+        if item["Scenario"] == "grid_2x2-balanced" and item["Controller"] == "ppo_independent"
+    )
+    assert scratch["Mean delay (s)"] in readme
+    assert independent["Mean delay (s)"] in readme
+    assert "TODO" not in readme
 
 
 def test_a_grid_table_becomes_a_png(tmp_path: Path) -> None:
