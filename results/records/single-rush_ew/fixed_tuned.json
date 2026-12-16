@@ -1,0 +1,117 @@
+{
+  "config": {
+    "controller": "fixed_tuned",
+    "scenario": {
+      "demand": "rush_ew",
+      "horizon_s": 3600,
+      "insert_end_s": 3300,
+      "layout": "single",
+      "rates": [
+        {
+          "direction": "east",
+          "probability": 0.2
+        },
+        {
+          "direction": "north",
+          "probability": 0.04
+        },
+        {
+          "direction": "south",
+          "probability": 0.04
+        },
+        {
+          "direction": "west",
+          "probability": 0.2
+        }
+      ]
+    },
+    "schema": 1,
+    "seeds": [
+      900000000,
+      900000001,
+      900000002,
+      900000003,
+      900000004
+    ],
+    "settings": {
+      "ew_green_s": 22,
+      "ew_offset_s": 0,
+      "ns_green_s": 10,
+      "ns_offset_s": 0,
+      "yellow_s": 4
+    },
+    "sumo": "1.29.0"
+  },
+  "config_hash": "de4ed417f2a87e52",
+  "controller": "fixed_tuned",
+  "git_commit": "a30197a194e3cf4b2dd40cffbf28f1937a8ba5a7",
+  "per_seed": [
+    {
+      "mean_time_loss_s": 7.506895445798589,
+      "p95_time_loss_s": 21.75,
+      "removed": 0,
+      "seed": 900000000,
+      "teleports": 0,
+      "throughput": 1559,
+      "unfinished": 0
+    },
+    {
+      "mean_time_loss_s": 7.490131168019987,
+      "p95_time_loss_s": 20.75,
+      "removed": 0,
+      "seed": 900000001,
+      "teleports": 0,
+      "throughput": 1601,
+      "unfinished": 0
+    },
+    {
+      "mean_time_loss_s": 7.965795593635251,
+      "p95_time_loss_s": 21.29,
+      "removed": 0,
+      "seed": 900000002,
+      "teleports": 0,
+      "throughput": 1634,
+      "unfinished": 0
+    },
+    {
+      "mean_time_loss_s": 7.518620470438652,
+      "p95_time_loss_s": 18.75,
+      "removed": 0,
+      "seed": 900000003,
+      "teleports": 0,
+      "throughput": 1573,
+      "unfinished": 0
+    },
+    {
+      "mean_time_loss_s": 7.893779935275081,
+      "p95_time_loss_s": 20.75,
+      "removed": 0,
+      "seed": 900000004,
+      "teleports": 0,
+      "throughput": 1545,
+      "unfinished": 0
+    }
+  ],
+  "runs": [],
+  "scenario": "single-rush_ew",
+  "schema": 1,
+  "seeds": [
+    900000000,
+    900000001,
+    900000002,
+    900000003,
+    900000004
+  ],
+  "summary": {
+    "ci95_high_s": 7.965741505341497,
+    "ci95_low_s": 7.384347539925527,
+    "mean_p95_time_loss_s": 20.658,
+    "mean_throughput": 1582.4,
+    "mean_time_loss_s": 7.675044522633512,
+    "n": 5,
+    "over": "demand_seeds",
+    "std_p95_time_loss_s": 1.145565362604858,
+    "std_throughput": 35.50774563387544,
+    "std_time_loss_s": 0.23415641721510647
+  }
+}

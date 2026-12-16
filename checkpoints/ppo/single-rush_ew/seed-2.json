@@ -1,0 +1,51 @@
+{
+  "algorithm_seed": 2,
+  "decision_interval_s": 5,
+  "demand_pool": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "git_commit": "a30197a194e3cf4b2dd40cffbf28f1937a8ba5a7",
+  "hyperparameters": {
+    "batch_size": 256,
+    "clip_range": 0.2,
+    "device": "cpu",
+    "ent_coef": 0.01,
+    "gae_lambda": 0.95,
+    "gamma": 0.99,
+    "learning_rate": 0.0003,
+    "max_grad_norm": 0.5,
+    "n_envs": 4,
+    "n_epochs": 10,
+    "n_steps": 1024,
+    "net_arch": [
+      64,
+      64
+    ],
+    "normalize_advantage": true,
+    "reward": "delta",
+    "vf_coef": 0.5
+  },
+  "requested_timesteps": 150000,
+  "scenario": "single-rush_ew",
+  "schema": 1,
+  "total_timesteps": 151552
+}
