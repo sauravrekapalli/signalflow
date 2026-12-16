@@ -59,7 +59,7 @@ The grid comparison is `scripts/run_m5_fix_mac.sh`. It trains independent PPO, s
 
 ## Results
 
-`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 table from `scripts/run_m5_mac.sh`. Do not retype either table, and do not replace `results/heldout.md` with the grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
+`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 table from `scripts/run_m5_fix_mac.sh`. Do not retype either table, and do not replace `results/heldout.md` with the grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
 
 ## Layout
 
