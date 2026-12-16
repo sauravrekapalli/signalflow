@@ -37,7 +37,7 @@
       "checkpoints": [
         {
           "algorithm_seed": 0,
-          "checkpoint_sha256": "b2326a09465f78096090fa8e5f6af41a7720709825b879383ed6b4dc71767ae2",
+          "checkpoint_sha256": "d43a5cd2f3a0a38bfdce24c1d4f1ecebf10221318c3afe092ece658dfa9967c9",
           "decision_interval_s": 5,
           "demand_pool": [
             0,
@@ -82,11 +82,12 @@
             "reward": "delta",
             "vf_coef": 0.5
           },
+          "observation_dim": 13,
           "total_timesteps": 151552
         },
         {
           "algorithm_seed": 1,
-          "checkpoint_sha256": "4df5d8fe52e48b2554189e57434b2590b4a7b1b5e91cc0e9205721f0361be919",
+          "checkpoint_sha256": "9c9b8c10c98bf0349ab32ff631f80bf20861d7fecc76dd905bba5a8c59cbeaec",
           "decision_interval_s": 5,
           "demand_pool": [
             0,
@@ -131,11 +132,12 @@
             "reward": "delta",
             "vf_coef": 0.5
           },
+          "observation_dim": 13,
           "total_timesteps": 151552
         },
         {
           "algorithm_seed": 2,
-          "checkpoint_sha256": "fa8b7aa64a0c7a4ee9dc090cd0bec371ecf4f59454e58b6fae09f322fc787b79",
+          "checkpoint_sha256": "1e00920e1f48d0a78ba0e51063c8bf90c6d6162c5341e2a14260f12d9fd47ec9",
           "decision_interval_s": 5,
           "demand_pool": [
             0,
@@ -180,6 +182,7 @@
             "reward": "delta",
             "vf_coef": 0.5
           },
+          "observation_dim": 13,
           "total_timesteps": 151552
         }
       ],
@@ -187,18 +190,18 @@
     },
     "sumo": "1.29.0"
   },
-  "config_hash": "43942148a93a797e",
+  "config_hash": "92421cf4a6b40ecb",
   "controller": "ppo",
-  "git_commit": "a30197a194e3cf4b2dd40cffbf28f1937a8ba5a7",
+  "git_commit": "c549857ab6a9fb30ddc8c109c31dc4499c03c66f",
   "per_seed": [],
   "runs": [
     {
       "algorithm_seed": 0,
-      "checkpoint_sha256": "b2326a09465f78096090fa8e5f6af41a7720709825b879383ed6b4dc71767ae2",
+      "checkpoint_sha256": "d43a5cd2f3a0a38bfdce24c1d4f1ecebf10221318c3afe092ece658dfa9967c9",
       "per_seed": [
         {
-          "mean_time_loss_s": 7.277543296985248,
-          "p95_time_loss_s": 18.75,
+          "mean_time_loss_s": 9.236690186016677,
+          "p95_time_loss_s": 20.75,
           "removed": 0,
           "seed": 900000000,
           "teleports": 0,
@@ -206,8 +209,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 6.8671892567145525,
-          "p95_time_loss_s": 18.75,
+          "mean_time_loss_s": 9.305527795128045,
+          "p95_time_loss_s": 20.75,
           "removed": 0,
           "seed": 900000001,
           "teleports": 0,
@@ -215,8 +218,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 7.123041615667074,
-          "p95_time_loss_s": 18.75,
+          "mean_time_loss_s": 9.032160342717258,
+          "p95_time_loss_s": 19.83,
           "removed": 0,
           "seed": 900000002,
           "teleports": 0,
@@ -224,8 +227,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 6.783973299427845,
-          "p95_time_loss_s": 18.75,
+          "mean_time_loss_s": 8.847260012714559,
+          "p95_time_loss_s": 19.75,
           "removed": 0,
           "seed": 900000003,
           "teleports": 0,
@@ -233,8 +236,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 7.095825242718446,
-          "p95_time_loss_s": 18.75,
+          "mean_time_loss_s": 9.762660194174757,
+          "p95_time_loss_s": 21.75,
           "removed": 0,
           "seed": 900000004,
           "teleports": 0,
@@ -243,25 +246,25 @@
         }
       ],
       "summary": {
-        "ci95_high_s": 7.278816255764637,
-        "ci95_low_s": 6.780212828840629,
-        "mean_p95_time_loss_s": 18.75,
+        "ci95_high_s": 9.664612049470728,
+        "ci95_low_s": 8.80910736282979,
+        "mean_p95_time_loss_s": 20.566,
         "mean_throughput": 1582.4,
-        "mean_time_loss_s": 7.029514542302633,
+        "mean_time_loss_s": 9.236859706150259,
         "n": 5,
         "over": "demand_seeds",
-        "std_p95_time_loss_s": 0.0,
+        "std_p95_time_loss_s": 0.8180953489661218,
         "std_throughput": 35.50774563387544,
-        "std_time_loss_s": 0.2008125281729887
+        "std_time_loss_s": 0.34455450907759283
       }
     },
     {
       "algorithm_seed": 1,
-      "checkpoint_sha256": "4df5d8fe52e48b2554189e57434b2590b4a7b1b5e91cc0e9205721f0361be919",
+      "checkpoint_sha256": "9c9b8c10c98bf0349ab32ff631f80bf20861d7fecc76dd905bba5a8c59cbeaec",
       "per_seed": [
         {
-          "mean_time_loss_s": 10.145028864656831,
-          "p95_time_loss_s": 22.37,
+          "mean_time_loss_s": 8.66311738293778,
+          "p95_time_loss_s": 19.29,
           "removed": 0,
           "seed": 900000000,
           "teleports": 0,
@@ -269,8 +272,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 10.119781386633354,
-          "p95_time_loss_s": 21.75,
+          "mean_time_loss_s": 8.027070580886946,
+          "p95_time_loss_s": 18.75,
           "removed": 0,
           "seed": 900000001,
           "teleports": 0,
@@ -278,8 +281,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 10.772717258261933,
-          "p95_time_loss_s": 23.29,
+          "mean_time_loss_s": 8.359749082007344,
+          "p95_time_loss_s": 19.29,
           "removed": 0,
           "seed": 900000002,
           "teleports": 0,
@@ -287,8 +290,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 9.989643992371265,
-          "p95_time_loss_s": 21.83,
+          "mean_time_loss_s": 8.545054036872218,
+          "p95_time_loss_s": 18.75,
           "removed": 0,
           "seed": 900000003,
           "teleports": 0,
@@ -296,8 +299,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 10.525385113268609,
-          "p95_time_loss_s": 24.75,
+          "mean_time_loss_s": 8.6310355987055,
+          "p95_time_loss_s": 19.75,
           "removed": 0,
           "seed": 900000004,
           "teleports": 0,
@@ -306,25 +309,25 @@
         }
       ],
       "summary": {
-        "ci95_high_s": 10.7159039338384,
-        "ci95_low_s": 9.905118712238396,
-        "mean_p95_time_loss_s": 22.798,
+        "ci95_high_s": 8.770203545762099,
+        "ci95_low_s": 8.120207126801818,
+        "mean_p95_time_loss_s": 19.166,
         "mean_throughput": 1582.4,
-        "mean_time_loss_s": 10.310511323038398,
+        "mean_time_loss_s": 8.445205336281958,
         "n": 5,
         "over": "demand_seeds",
-        "std_p95_time_loss_s": 1.2520862590093385,
+        "std_p95_time_loss_s": 0.42365079959797064,
         "std_throughput": 35.50774563387544,
-        "std_time_loss_s": 0.326543744713587
+        "std_time_loss_s": 0.26178605510205727
       }
     },
     {
       "algorithm_seed": 2,
-      "checkpoint_sha256": "fa8b7aa64a0c7a4ee9dc090cd0bec371ecf4f59454e58b6fae09f322fc787b79",
+      "checkpoint_sha256": "1e00920e1f48d0a78ba0e51063c8bf90c6d6162c5341e2a14260f12d9fd47ec9",
       "per_seed": [
         {
-          "mean_time_loss_s": 9.280808210391276,
-          "p95_time_loss_s": 20.83,
+          "mean_time_loss_s": 8.155837075048106,
+          "p95_time_loss_s": 19.29,
           "removed": 0,
           "seed": 900000000,
           "teleports": 0,
@@ -332,8 +335,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 9.030012492192379,
-          "p95_time_loss_s": 20.29,
+          "mean_time_loss_s": 8.213060587133043,
+          "p95_time_loss_s": 18.75,
           "removed": 0,
           "seed": 900000001,
           "teleports": 0,
@@ -341,8 +344,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 9.141432068543452,
-          "p95_time_loss_s": 20.37,
+          "mean_time_loss_s": 7.814608323133415,
+          "p95_time_loss_s": 18.75,
           "removed": 0,
           "seed": 900000002,
           "teleports": 0,
@@ -350,8 +353,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 9.3446090273363,
-          "p95_time_loss_s": 20.75,
+          "mean_time_loss_s": 8.423477431659249,
+          "p95_time_loss_s": 19.29,
           "removed": 0,
           "seed": 900000003,
           "teleports": 0,
@@ -359,8 +362,8 @@
           "unfinished": 0
         },
         {
-          "mean_time_loss_s": 9.503909385113268,
-          "p95_time_loss_s": 20.75,
+          "mean_time_loss_s": 8.705074433656957,
+          "p95_time_loss_s": 20.29,
           "removed": 0,
           "seed": 900000004,
           "teleports": 0,
@@ -369,16 +372,16 @@
         }
       ],
       "summary": {
-        "ci95_high_s": 9.48741010502627,
-        "ci95_low_s": 9.032898368404402,
-        "mean_p95_time_loss_s": 20.598,
+        "ci95_high_s": 8.67238363979455,
+        "ci95_low_s": 7.852439500457759,
+        "mean_p95_time_loss_s": 19.274,
         "mean_throughput": 1582.4,
-        "mean_time_loss_s": 9.260154236715335,
+        "mean_time_loss_s": 8.262411570126154,
         "n": 5,
         "over": "demand_seeds",
-        "std_p95_time_loss_s": 0.2484351021896862,
+        "std_p95_time_loss_s": 0.6288720060552859,
         "std_throughput": 35.50774563387544,
-        "std_time_loss_s": 0.18305460008248797
+        "std_time_loss_s": 0.330232498794961
       }
     }
   ],
@@ -392,15 +395,15 @@
     900000004
   ],
   "summary": {
-    "ci95_high_s": 13.029252893530874,
-    "ci95_low_s": 4.704200507840036,
-    "mean_p95_time_loss_s": 20.715333333333334,
+    "ci95_high_s": 9.93494029502348,
+    "ci95_low_s": 7.361377446682102,
+    "mean_p95_time_loss_s": 19.668666666666667,
     "mean_throughput": 1582.4,
-    "mean_time_loss_s": 8.866726700685454,
+    "mean_time_loss_s": 8.648158870852791,
     "n": 3,
     "over": "training_seeds",
-    "std_p95_time_loss_s": 2.0265491193981284,
+    "std_p95_time_loss_s": 0.7789873768767578,
     "std_throughput": 0.0,
-    "std_time_loss_s": 1.6755070541121335
+    "std_time_loss_s": 0.5179574261909067
   }
 }

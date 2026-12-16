@@ -37,7 +37,7 @@
       "checkpoints": [
         {
           "algorithm_seed": 0,
-          "checkpoint_sha256": "1091c10a6ed9f873bb1fd696c6f86c1af6216292e5df14ec50b53545d5c415bf",
+          "checkpoint_sha256": "f6a40dd711a6fe9861513e3ccf333f2180d65a49da8de2d4d42f7feb61c369a1",
           "decision_interval_s": 5,
           "demand_pool": [
             0,
@@ -82,11 +82,12 @@
             "reward": "delta",
             "vf_coef": 0.5
           },
+          "observation_dim": 13,
           "total_timesteps": 151552
         },
         {
           "algorithm_seed": 1,
-          "checkpoint_sha256": "62b5e36fd9455e39291717f4f22f34094ab6f9e04e7beb566a8c9dab7b037f25",
+          "checkpoint_sha256": "49ebef2606ac4d462e49b07fc1aa8872ebad14387215c9b1afe0a0ddfa96f74a",
           "decision_interval_s": 5,
           "demand_pool": [
             0,
@@ -131,11 +132,12 @@
             "reward": "delta",
             "vf_coef": 0.5
           },
+          "observation_dim": 13,
           "total_timesteps": 151552
         },
         {
           "algorithm_seed": 2,
-          "checkpoint_sha256": "8b112aaee203d60296d8ee1987c27f72ddae3bb4d8fd6e4d96664a8609472d8c",
+          "checkpoint_sha256": "f9d2862c560856b41dc7621150736c3bd140c0032fcc777ed1a42b1479f39d66",
           "decision_interval_s": 5,
           "demand_pool": [
             0,
@@ -180,6 +182,7 @@
             "reward": "delta",
             "vf_coef": 0.5
           },
+          "observation_dim": 13,
           "total_timesteps": 151552
         }
       ],
@@ -187,14 +190,14 @@
     },
     "sumo": "1.29.0"
   },
-  "config_hash": "59e0c589eab1b0bd",
+  "config_hash": "975c3da49173aec8",
   "controller": "ppo",
-  "git_commit": "a30197a194e3cf4b2dd40cffbf28f1937a8ba5a7",
+  "git_commit": "c549857ab6a9fb30ddc8c109c31dc4499c03c66f",
   "per_seed": [],
   "runs": [
     {
       "algorithm_seed": 0,
-      "checkpoint_sha256": "1091c10a6ed9f873bb1fd696c6f86c1af6216292e5df14ec50b53545d5c415bf",
+      "checkpoint_sha256": "f6a40dd711a6fe9861513e3ccf333f2180d65a49da8de2d4d42f7feb61c369a1",
       "per_seed": [
         {
           "mean_time_loss_s": 7.671885325558795,
@@ -257,7 +260,7 @@
     },
     {
       "algorithm_seed": 1,
-      "checkpoint_sha256": "62b5e36fd9455e39291717f4f22f34094ab6f9e04e7beb566a8c9dab7b037f25",
+      "checkpoint_sha256": "49ebef2606ac4d462e49b07fc1aa8872ebad14387215c9b1afe0a0ddfa96f74a",
       "per_seed": [
         {
           "mean_time_loss_s": 7.671885325558795,
@@ -320,7 +323,7 @@
     },
     {
       "algorithm_seed": 2,
-      "checkpoint_sha256": "8b112aaee203d60296d8ee1987c27f72ddae3bb4d8fd6e4d96664a8609472d8c",
+      "checkpoint_sha256": "f9d2862c560856b41dc7621150736c3bd140c0032fcc777ed1a42b1479f39d66",
       "per_seed": [
         {
           "mean_time_loss_s": 7.671885325558795,
