@@ -52,7 +52,6 @@ from signalflow.ppo_scratch import (
     ActorCritic,
     _check_budget,
     _default_pool,
-    _default_seeds,
     _hyperparameters,
     _require_train_seeds,
     _update,
@@ -60,12 +59,20 @@ from signalflow.ppo_scratch import (
 from signalflow.runner import git_commit
 from signalflow.scenarios import junction_ids
 
-# Twelve rollouts of the Milestone 4 buffer (4 envs x 1024). The single
-# intersection used 150000 steps. One 4096-step rollout of this grid took
-# 16.4 s shared and 18.2 s independent on the Linux machine, so twelve
-# rollouts are a few minutes per seed and the eighteen seeds fit the Mac.
-# All three arms use this number. DESIGN.md records the measurement.
-GRID_TOTAL_TIMESTEPS = 49_152
+# Thirty rollouts of 5 environments x 1024 steps. The single intersection
+# requested 150000 steps and finished 151552. This is that budget, rounded up
+# to a whole rollout at the width the Mac script runs (two jobs x 5 SUMO
+# processes = 10 cores). One 4096-step rollout took 16.4 s shared and 18.2 s
+# independent on the Linux machine. DESIGN.md records the measurement.
+# All three arms use this number.
+GRID_TOTAL_TIMESTEPS = 153_600
+# The held-out spread is the sample standard deviation across these seeds.
+GRID_ALGORITHM_SEEDS = (0, 1, 2, 3, 4)
+
+
+def grid_algorithm_seeds() -> tuple[TrainSeed, ...]:
+    return tuple(TrainSeed(value) for value in GRID_ALGORITHM_SEEDS)
+
 
 _AGENTS = junction_ids(NetworkLayout.GRID_2X2)
 
@@ -269,7 +276,7 @@ def train_grid(
         raise ValueError("grid PPO trains on the 2x2")
     if algorithm not in _GRID_ALGORITHMS:
         raise ValueError(f"{algorithm.value} is not a grid PPO arm")
-    seeds = _default_seeds() if algorithm_seeds is None else algorithm_seeds
+    seeds = grid_algorithm_seeds() if algorithm_seeds is None else algorithm_seeds
     pool = _default_pool() if demand_pool is None else demand_pool
     _require_train_seeds(seeds, "algorithm seed")
     _require_train_seeds(pool, "demand pool")

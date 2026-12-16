@@ -68,6 +68,7 @@ def observation_vector(
     state: SignalState,
     density: tuple[float, ...],
     queue: tuple[float, ...],
+    horizon_s: int = 1,
 ) -> np.ndarray:
     """Float32 vector in ``[0, 1]`` for one intersection.
 
@@ -75,6 +76,8 @@ def observation_vector(
     is 1 for that second, and ``GREEN_ELAPSED`` is 0 because the next green
     has not started. Lane order is the sorted approach-lane ids.
     ``GREEN_ELAPSED`` is ``elapsed_s / MAX_GREEN_S`` while a green is showing.
+    ``horizon_s`` is how long the action is held. The min-green flag is true
+    when that hold can leave the green, not merely when the next second can.
     """
 
     if len(density) != N_APPROACHES or len(queue) != N_APPROACHES:
@@ -92,7 +95,7 @@ def observation_vector(
     values = [
         1.0 if phase is GreenPhase.NS else 0.0,
         1.0 if phase is GreenPhase.EW else 0.0,
-        1.0 if min_green_open(state) else 0.0,
+        1.0 if min_green_open(state, horizon_s) else 0.0,
         transitioning,
         *density,
         *queue,

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# First Milestone 5 run (3 seeds, 49152 steps). The fix-up retrain is
+# scripts/run_m5_fix_mac.sh.
+#
 # Milestone 5 on an Apple M2 Pro (10 cores, 32 GB). macOS bash 3.2.
 #
 # SUMO comes from the eclipse-sumo wheel that `uv sync` installs. The training

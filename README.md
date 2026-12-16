@@ -55,7 +55,7 @@ The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 
 
 The single-intersection comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--algorithm scratch`) on both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores the baselines, the Stable-Baselines3 checkpoints, and the scratch checkpoints on the five held-out seeds.
 
-The grid comparison is `scripts/run_m5_mac.sh`. It trains independent PPO, shared PPO, and shared PPO with neighbor queues on both 2x2 scenarios, three algorithm seeds, 49,152 steps, then scores the baselines and those three policies on the same five held-out seeds. CI runs short smoke trainings instead of either script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
+The grid comparison is `scripts/run_m5_fix_mac.sh`. It trains independent PPO, shared PPO, and shared PPO with neighbor queues on both 2x2 scenarios, five algorithm seeds, 153,600 steps, then scores the baselines and those three policies on the same five held-out seeds. `scripts/run_m5_mac.sh` is the earlier 49,152-step run. CI runs short smoke trainings instead of either script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
 
 ## Results
 
@@ -82,7 +82,8 @@ The grid comparison is `scripts/run_m5_mac.sh`. It trains independent PPO, share
 | `src/signalflow/harness.py` | Held-out evaluation and the JSON record |
 | `src/signalflow/cli.py` | Inspect, baselines, train, eval, and the report |
 | `scripts/run_m4_mac.sh` | Train `ppo_scratch`, then held-out eval against the baselines and SB3 |
-| `scripts/run_m5_mac.sh` | Train the three grid arms, then the grid held-out table |
+| `scripts/run_m5_mac.sh` | The first grid run, 49,152 steps, three seeds |
+| `scripts/run_m5_fix_mac.sh` | Retrain the three grid arms at 153,600 steps, five seeds |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

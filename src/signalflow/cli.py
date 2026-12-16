@@ -182,11 +182,14 @@ def train(argv: list[str] | None = None) -> None:
     if grid_algorithm and args.reward != "delta":
         parser.error("the grid arms use the local delta reward")
     try:
-        algorithm_seeds = (
-            default_algorithm_seeds()
-            if not args.seeds
-            else tuple(TrainSeed(value) for value in args.seeds)
-        )
+        if args.seeds:
+            algorithm_seeds = tuple(TrainSeed(value) for value in args.seeds)
+        elif grid_algorithm:
+            from signalflow.ppo_grid import grid_algorithm_seeds
+
+            algorithm_seeds = grid_algorithm_seeds()
+        else:
+            algorithm_seeds = default_algorithm_seeds()
     except (TypeError, ValueError) as exc:
         parser.error(str(exc))
     timesteps = args.timesteps

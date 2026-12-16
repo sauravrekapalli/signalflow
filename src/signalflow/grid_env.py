@@ -236,7 +236,12 @@ class GridEnv(gym.Env):
             halting = int(self._traci.lane.getLastStepHaltingNumber(lane_id))
             density.append(occupancy(vehicles, length_m))
             queue.append(occupancy(halting, length_m))
-        vector = observation_vector(self._states[agent], tuple(density), tuple(queue))
+        vector = observation_vector(
+            self._states[agent],
+            tuple(density),
+            tuple(queue),
+            horizon_s=self._decision_interval_s,
+        )
         return vector, tuple(queue)
 
     def _waiting_sum(self, agent: str) -> float:

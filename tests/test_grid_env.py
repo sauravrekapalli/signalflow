@@ -3,11 +3,13 @@
 from pathlib import Path
 
 import pytest
+import torch
 
 from signalflow.domain import DemandName, Direction, NetworkLayout, TrainSeed
 from signalflow.grid_env import GridEnv, queue_slice
 from signalflow.junctions import compass_approaches, neighbor_map
-from signalflow.observe import APPROACH_ORDER, GRID_OBS_DIM, OBS_DIM
+from signalflow.observe import APPROACH_ORDER, GRID_OBS_DIM, MIN_GREEN, OBS_DIM, QUEUE_START
+from signalflow.ppo_grid import GridPolicy, _make_policy
 from signalflow.scenarios import _sumolib, _travel_direction, build_network, scenario
 
 
@@ -60,6 +62,48 @@ def test_local_reward_partitions_the_lanes_and_neighbor_queues_match(tmp_path: P
         )
     finally:
         env.close()
+
+
+def _policy_reading(index: int) -> GridPolicy:
+    """A shared policy whose action is the sign of one observation coordinate."""
+
+    policy = _make_policy(shared=True, neighbors=False, hidden=(4,), seed=0)
+    net = policy.modules()[0]
+    with torch.no_grad():
+        for param in net.parameters():
+            param.zero_()
+        net.actor[0].weight[0, index] = 8.0
+        net.policy_head.weight[1, 0] = 8.0
+        net.policy_head.bias[0] = 0.1
+    return policy
+
+
+def test_the_switch_decision_changes_the_action(tmp_path: Path) -> None:
+    spec = scenario(
+        NetworkLayout.GRID_2X2,
+        DemandName.BALANCED,
+        horizon_s=30,
+        insert_end_s=10,
+    )
+    env = GridEnv(spec, decision_interval_s=5, neighbors=False, work_dir=tmp_path / "flag")
+    try:
+        first, _info = env.reset(seed=0, options={"demand_seed": TrainSeed(0)})
+        held = {agent: 0 for agent in env.agents}
+        second, _rewards, _terminated, _truncated, _info = env.step(held)
+    finally:
+        env.close()
+    start = first["A0"]
+    opened = second["A0"]
+    assert start[MIN_GREEN] == 0.0
+    assert opened[MIN_GREEN] == 1.0
+    reader = _policy_reading(MIN_GREEN)
+    assert reader.action("A0", start) != reader.action("A0", opened)
+    quiet = opened.copy()
+    queued = opened.copy()
+    quiet[QUEUE_START : QUEUE_START + 4] = 0.0
+    queued[QUEUE_START : QUEUE_START + 4] = 1.0
+    queues = _policy_reading(QUEUE_START)
+    assert queues.action("A0", quiet) != queues.action("A0", queued)
 
 
 def test_grid_env_rejects_one_intersection() -> None:
