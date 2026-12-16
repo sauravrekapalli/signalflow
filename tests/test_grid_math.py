@@ -226,10 +226,10 @@ def test_a_checkpoint_round_trips_the_return_scale(tmp_path: Path) -> None:
     policy.save(path)
     loaded = GridPolicy.load(path)
     assert loaded.return_scale == policy.return_scale
-    old = GridPolicy.load(
-        Path(__file__).resolve().parents[1] / "checkpoints/ppo_shared/grid_2x2-balanced/seed-0.pt"
-    )
-    assert old.return_scale is None
+    bare = _make_policy(True, False, (8,), 0)
+    bare_path = tmp_path / "bare.pt"
+    bare.save(bare_path)
+    assert GridPolicy.load(bare_path).return_scale is None
 
 
 def _fake_rollout(obs_dim: int) -> dict[str, np.ndarray]:
