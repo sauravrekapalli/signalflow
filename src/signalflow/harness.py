@@ -25,6 +25,7 @@ from signalflow.domain import (
 )
 from signalflow.evaluate import BASELINE_CONTROLLERS, score_episode
 from signalflow.metrics import summarize
+from signalflow.observe import OBS_DIM
 from signalflow.policy import load_policy, run_policy_episode
 from signalflow.records import (
     SCHEMA,
@@ -146,6 +147,12 @@ def _evaluate_ppo(
                 f"{checkpoint} was trained on {sidecar['scenario']}, not {scenario.name}"
             )
         interval = int(sidecar["decision_interval_s"])
+        obs_dim = sidecar.get("observation_dim")
+        if obs_dim != OBS_DIM:
+            raise ValueError(
+                f"{checkpoint} observation_dim is {obs_dim}, this environment is {OBS_DIM}. "
+                "Retrain the checkpoint. The Milestone 3 zips do not see green elapsed time."
+            )
         model = load_policy(checkpoint)
         scores: list[SeedScore] = []
         for seed in seeds:
@@ -174,6 +181,7 @@ def _evaluate_ppo(
                 "decision_interval_s": interval,
                 "deterministic_eval": deterministic,
                 "hyperparameters": sidecar["hyperparameters"],
+                "observation_dim": OBS_DIM,
                 "total_timesteps": int(sidecar["total_timesteps"]),
                 "demand_pool": list(sidecar["demand_pool"]),
             }

@@ -53,11 +53,11 @@ uv run signalflow-baselines
 
 The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 2. That search is not part of the test run. The frozen plans are in `src/signalflow/tuned_plans.py`.
 
-The full PPO training and the held-out comparison are `scripts/run_milestone3_mac.sh`. It trains both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores every baseline and the checkpoints on the five held-out seeds. CI runs a short smoke training instead of that script. [DESIGN.md](DESIGN.md) records why PPO, the reward, and the seed split.
+The full PPO training and the held-out comparison are `scripts/run_m3_5_mac.sh`. It trains both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores every baseline and the checkpoints on the five held-out seeds. The observation includes how long the current green has already run. Checkpoints from the earlier script do not. CI runs a short smoke training instead of that script. [DESIGN.md](DESIGN.md) records why the balanced policy matched tuned fixed-time, and why the reward and the budget were left as they were.
 
 ## Results
 
-There is no held-out PPO table in this commit. After the Mac script, the table is `results/heldout.md`, the per-seed JSON is `results/records/`, and the learning curves are `results/figures/`. Commit those files. Do not retype the numbers.
+`results/heldout.md` in this tree is the Milestone 3 run. After `scripts/run_m3_5_mac.sh`, that file, `results/records/`, and `results/figures/` are the new run. Commit those files. Do not retype the numbers.
 
 ## Layout
 
@@ -76,7 +76,7 @@ There is no held-out PPO table in this commit. After the Mac script, the table i
 | `src/signalflow/train.py` | PPO training on train seeds |
 | `src/signalflow/harness.py` | Held-out evaluation and the JSON record |
 | `src/signalflow/cli.py` | Inspect, baselines, train, eval, and the report |
-| `scripts/run_milestone3_mac.sh` | Full training and held-out eval for the M2 Pro |
+| `scripts/run_m3_5_mac.sh` | Retrain PPO with the green clock, then held-out eval |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

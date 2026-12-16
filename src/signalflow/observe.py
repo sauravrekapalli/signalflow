@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from signalflow.domain import Changing, GreenPhase, Serving, SignalState
+from signalflow.domain import MAX_GREEN_S, Changing, GreenPhase, Serving, SignalState
 from signalflow.scenarios import MIN_GAP_M, VEHICLE_LENGTH_M
 from signalflow.signals import min_green_open
 
-# phase one-hot (NS, EW), min-green flag, yellow flag, 4 densities, 4 queues.
+# phase one-hot (NS, EW), min-green flag, yellow flag, 4 densities, 4 queues,
+# then the fraction of max green already shown. The last feature is the clock.
+# Without it, a 5 s decision at the start of a green looks like the decision
+# that is allowed to end the green, and a phase-only policy always takes min green.
 PHASE_NS = 0
 PHASE_EW = 1
 MIN_GREEN = 2
@@ -25,7 +28,8 @@ IN_TRANSITION = 3
 DENSITY_START = 4
 N_APPROACHES = 4
 QUEUE_START = DENSITY_START + N_APPROACHES
-OBS_DIM = QUEUE_START + N_APPROACHES
+GREEN_ELAPSED = QUEUE_START + N_APPROACHES
+OBS_DIM = GREEN_ELAPSED + 1
 
 _SPACING_M = VEHICLE_LENGTH_M + MIN_GAP_M
 
@@ -52,7 +56,9 @@ def observation_vector(
     """Float32 vector in ``[0, 1]`` for one intersection.
 
     During yellow the one-hot is the green that just ended. ``IN_TRANSITION``
-    is 1 for that second. Lane order is the sorted approach-lane ids.
+    is 1 for that second, and ``GREEN_ELAPSED`` is 0 because the next green
+    has not started. Lane order is the sorted approach-lane ids.
+    ``GREEN_ELAPSED`` is ``elapsed_s / MAX_GREEN_S`` while a green is showing.
     """
 
     if len(density) != N_APPROACHES or len(queue) != N_APPROACHES:
@@ -60,9 +66,11 @@ def observation_vector(
     if isinstance(state, Serving):
         phase = state.phase
         transitioning = 0.0
+        elapsed = state.elapsed_s / MAX_GREEN_S
     elif isinstance(state, Changing):
         phase = state.origin
         transitioning = 1.0
+        elapsed = 0.0
     else:
         raise AssertionError(type(state))
     values = [
@@ -72,6 +80,7 @@ def observation_vector(
         transitioning,
         *density,
         *queue,
+        elapsed,
     ]
     vector = np.asarray(values, dtype=np.float32)
     if vector.shape != (OBS_DIM,) or float(vector.min()) < 0.0 or float(vector.max()) > 1.0:
