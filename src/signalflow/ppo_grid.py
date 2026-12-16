@@ -270,7 +270,7 @@ def train_grid(
     normalize_advantage: bool = NORMALIZE_ADVANTAGE,
     decision_interval_s: int = DECISION_INTERVAL_S,
 ) -> tuple[Path, ...]:
-    """Train one checkpoint per algorithm seed. The reward is the local delta."""
+    """Train one checkpoint per algorithm seed. The reward is local time loss."""
 
     if scenario.layout is not NetworkLayout.GRID_2X2:
         raise ValueError("grid PPO trains on the 2x2")
@@ -451,7 +451,7 @@ def _train_one(
                 net_arch=net_arch,
                 normalize_advantage=normalize_advantage,
                 n_envs=n_envs,
-                reward="delta",
+                reward="time_loss",
             ),
             "neighbors": neighbors,
             "observation_dim": policy.obs_dim,

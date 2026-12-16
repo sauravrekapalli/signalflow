@@ -55,11 +55,11 @@ The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 
 
 The single-intersection comparison is `scripts/run_m4_mac.sh`. It trains from-scratch PPO (`--algorithm scratch`) on both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores the baselines, the Stable-Baselines3 checkpoints, and the scratch checkpoints on the five held-out seeds.
 
-The grid comparison is `scripts/run_m5_fix_mac.sh`. It trains independent PPO, shared PPO, and shared PPO with neighbor queues on both 2x2 scenarios, five algorithm seeds, 153,600 steps, then scores the baselines and those three policies on the same five held-out seeds. `scripts/run_m5_mac.sh` is the earlier 49,152-step run. CI runs short smoke trainings instead of either script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
+The grid comparison is `scripts/run_m5_reward_mac.sh`. It trains independent PPO, shared PPO, and shared PPO with neighbor queues on both 2x2 scenarios, five algorithm seeds, 153,600 steps, on the time-loss reward, then scores the baselines and those three policies on the same five held-out seeds. `results/heldout_grid.md` stays the waiting-reward table. `scripts/run_m5_fix_mac.sh` is that run. CI runs short smoke trainings instead of either script. [DESIGN.md](DESIGN.md) walks through the from-scratch update and the multi-agent choices.
 
 ## Results
 
-`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 table from `scripts/run_m5_fix_mac.sh`. Do not retype either table, and do not replace `results/heldout.md` with the grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
+`results/heldout.md` is the single-intersection table, including `ppo_scratch`. `results/heldout_grid.md` is the 2x2 waiting-reward table. The time-loss retrain writes `results/heldout_grid_timeloss.md`. Do not retype either table, and do not replace `results/heldout.md` with the grid table. The CartPole check is `results/cartpole/summary.json` and `results/figures/cartpole-ppo-scratch.png`.
 
 ## Layout
 
@@ -73,7 +73,7 @@ The grid comparison is `scripts/run_m5_fix_mac.sh`. It trains independent PPO, s
 | `src/signalflow/controllers.py` | Tuned plans, max-pressure, and random |
 | `src/signalflow/control.py` | Controlled episodes, one request per junction |
 | `src/signalflow/env.py` | The single-intersection Gymnasium environment |
-| `src/signalflow/grid_env.py` | The 2x2 environment, four agents, local delta reward |
+| `src/signalflow/grid_env.py` | The 2x2 environment, four agents, local time-loss reward |
 | `src/signalflow/tuned_plans.py` | Plans selected on the train seeds |
 | `src/signalflow/ppo_config.py` | Frozen PPO hyperparameters |
 | `src/signalflow/train.py` | Stable-Baselines3 PPO on train seeds |
@@ -83,7 +83,8 @@ The grid comparison is `scripts/run_m5_fix_mac.sh`. It trains independent PPO, s
 | `src/signalflow/cli.py` | Inspect, baselines, train, eval, and the report |
 | `scripts/run_m4_mac.sh` | Train `ppo_scratch`, then held-out eval against the baselines and SB3 |
 | `scripts/run_m5_mac.sh` | The first grid run, 49,152 steps, three seeds |
-| `scripts/run_m5_fix_mac.sh` | Retrain the three grid arms at 153,600 steps, five seeds |
+| `scripts/run_m5_fix_mac.sh` | The waiting-reward retrain, 153,600 steps, five seeds |
+| `scripts/run_m5_reward_mac.sh` | Retrain the three grid arms on the time-loss reward |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

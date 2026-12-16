@@ -5,12 +5,12 @@ terminations, and truncations. PettingZoo is not imported. Every agent acts
 on the same 5 s boundary. Yellow, min green, and max green are still
 ``signals.advance``, so an action cannot produce an illegal light.
 
-The reward is local. Agent ``i`` is paid ``-(W_i,t - W_i,t-1)`` on its own
-incoming lanes, the same delta the single-intersection env uses. The four
-lane sets are disjoint, so the sum of the four rewards is the change in
-waiting time over every approach. A global reward, or a mix, would pay an
-agent for a queue it does not control and would no longer be the single
-change between the shared policy and the neighbor policy.
+The reward is local time loss. During each decision, agent ``i`` is paid
+minus the seconds of time loss on every lane it owns: its approaches, its
+junction internals, and the exits that leave the network there. ``lane_owners``
+checks that those sets partition the network. A lane between two signals
+belongs to the downstream signal. The single-intersection environment still
+uses the waiting-time delta.
 """
 
 from __future__ import annotations
@@ -34,17 +34,18 @@ from signalflow.domain import (
     TrainSeed,
 )
 from signalflow.env import _green_from_action, resolve_demand
-from signalflow.junctions import compass_approaches, neighbor_map
+from signalflow.junctions import compass_approaches, lane_owners, neighbor_map
 from signalflow.metrics import parse_tripinfo
 from signalflow.observe import (
     APPROACH_ORDER,
     GRID_OBS_DIM,
     OBS_DIM,
     QUEUE_START,
-    delay_reward,
     neighbor_observation,
     observation_vector,
     occupancy,
+    time_loss_reward,
+    time_loss_seconds,
 )
 from signalflow.runner import SumoFailed, _traci_session, open_episode
 from signalflow.scenarios import OFFICIAL_HORIZON_S, OFFICIAL_INSERT_END_S, junction_ids
@@ -108,6 +109,7 @@ class GridEnv(gym.Env):
         self._neighbor_of: dict[str, dict[Any, str | None]] = {}
         self._waiting: dict[str, float] = {}
         self._waiting_trace: dict[str, list[float]] = {}
+        self._lane_agent: dict[str, str] | None = None
         self._time = 0
         self.approach_lane_ids: dict[str, tuple[str, ...]] = {}
         self.tripinfo_path = self._work_dir / "tripinfo.xml"
@@ -134,6 +136,8 @@ class GridEnv(gym.Env):
         net_path, tripinfo_path, command = open_episode(self._scenario, demand, self._work_dir)
         self.tripinfo_path = tripinfo_path
         self._neighbor_of = neighbor_map(net_path)
+        if self._lane_agent is None:
+            self._lane_agent = lane_owners(net_path)
         self._lanes = {}
         self.approach_lane_ids = {}
         for agent in self.agents:
@@ -150,6 +154,8 @@ class GridEnv(gym.Env):
         for agent, state in self._states.items():
             shown = phase_string(state)
             self._traci.trafficlight.setRedYellowGreenState(agent, shown)
+        self._loss_vars = self._time_loss_variables()
+        self._last_loss = {agent: 0.0 for agent in self.agents}
         self._waiting = {agent: self._waiting_sum(agent) for agent in self.agents}
         self._waiting_trace = {agent: [] for agent in self.agents}
         return self._observations(), self._info()
@@ -168,17 +174,17 @@ class GridEnv(gym.Env):
         if set(actions) != set(self.agents):
             raise ValueError("step needs one action for every intersection")
         requested = {agent: _green_from_action(actions[agent]) for agent in self.agents}
-        waiting_before = dict(self._waiting)
+        loss = {agent: 0.0 for agent in self.agents}
         for _ in range(self._decision_interval_s):
             if self._time >= self._scenario.horizon_s:
                 break
-            self._one_second(requested)
-        rewards: dict[str, float] = {}
+            self._one_second(requested, loss)
+        self._last_loss = loss
+        rewards = {agent: time_loss_reward(loss[agent]) for agent in self.agents}
         for agent in self.agents:
             waiting_after = self._waiting_sum(agent)
             self._waiting[agent] = waiting_after
             self._waiting_trace[agent].append(waiting_after)
-            rewards[agent] = delay_reward(waiting_before[agent], waiting_after)
         truncated = self._time >= self._scenario.horizon_s
         observations = self._observations()
         info = self._info()
@@ -198,7 +204,7 @@ class GridEnv(gym.Env):
             self._owned_dir.cleanup()
             self._owned_dir = None
 
-    def _one_second(self, requested: dict[str, GreenPhase]) -> None:
+    def _one_second(self, requested: dict[str, GreenPhase], loss: dict[str, float]) -> None:
         shown = {agent: phase_string(self._states[agent]) for agent in self.agents}
         for agent, string in shown.items():
             self._traci.trafficlight.setRedYellowGreenState(agent, string)
@@ -206,9 +212,56 @@ class GridEnv(gym.Env):
             if actual != string:
                 raise RuntimeError(f"{agent} showed {actual}, expected {string}")
         self._traci.simulationStep()
+        self._add_time_loss(loss)
         for agent in self.agents:
             self._states[agent] = advance(self._states[agent], requested[agent])
         self._time = int(self._traci.simulation.getTime())
+
+    def _time_loss_variables(self) -> tuple[int, int, int]:
+        import traci.constants as constants
+
+        return (constants.VAR_SPEED, constants.VAR_ALLOWED_SPEED, constants.VAR_LANE_ID)
+
+    def _add_time_loss(self, loss: dict[str, float]) -> None:
+        """Add this sim second. Subscribed vehicles arrive inside the step reply.
+
+        A vehicle is subscribed on the second it departs, so later seconds are
+        in that reply. The departure second is read on its own, because the
+        vehicle was not subscribed yet. SUMO drops the subscription when the
+        vehicle arrives, so this does not unsubscribe it.
+        """
+
+        speed_var, allowed_var, lane_var = self._loss_vars
+        results = self._traci.vehicle.getAllSubscriptionResults()
+        for values in results.values():
+            self._add_vehicle(
+                loss,
+                values.get(lane_var),
+                values.get(speed_var),
+                values.get(allowed_var),
+            )
+        for vehicle_id in self._traci.simulation.getDepartedIDList():
+            if vehicle_id in results:
+                continue
+            self._add_vehicle(
+                loss,
+                self._traci.vehicle.getLaneID(vehicle_id),
+                self._traci.vehicle.getSpeed(vehicle_id),
+                self._traci.vehicle.getAllowedSpeed(vehicle_id),
+            )
+            self._traci.vehicle.subscribe(vehicle_id, self._loss_vars)
+
+    def _add_vehicle(
+        self, loss: dict[str, float], lane_id: object, speed: object, allowed: object
+    ) -> None:
+        if not isinstance(lane_id, str) or not isinstance(speed, (int, float)):
+            return
+        if not isinstance(allowed, (int, float)):
+            return
+        agent = self._lane_agent.get(lane_id)
+        if agent is None:
+            return
+        loss[agent] += time_loss_seconds(float(speed), float(allowed))
 
     def _observations(self) -> dict[str, np.ndarray]:
         local: dict[str, np.ndarray] = {}
@@ -251,7 +304,12 @@ class GridEnv(gym.Env):
 
     def _info(self) -> dict[str, Any]:
         return {
-            agent: {"time_s": self._time, "waiting": self._waiting[agent]} for agent in self.agents
+            agent: {
+                "time_s": self._time,
+                "waiting": self._waiting[agent],
+                "time_loss_s": self._last_loss[agent],
+            }
+            for agent in self.agents
         }
 
     def _finish(self) -> tuple:

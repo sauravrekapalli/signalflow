@@ -170,7 +170,7 @@ def train(argv: list[str] | None = None) -> None:
     parser.add_argument("--n-envs", type=int, default=N_ENVS)
     parser.add_argument("--n-steps", type=int, default=N_STEPS)
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
-    parser.add_argument("--reward", choices=("delta", "level"), default="delta")
+    parser.add_argument("--reward", choices=("delta", "level", "time_loss"), default="delta")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
@@ -179,8 +179,8 @@ def train(argv: list[str] | None = None) -> None:
         parser.error("independent, shared, and neighbors train on the 2x2")
     if not grid_algorithm and spec.layout is not NetworkLayout.SINGLE:
         parser.error("PPO trains on a single-intersection scenario")
-    if grid_algorithm and args.reward != "delta":
-        parser.error("the grid arms use the local delta reward")
+    if grid_algorithm and args.reward != "time_loss":
+        parser.error("the grid arms use the time-loss reward")
     try:
         if args.seeds:
             algorithm_seeds = tuple(TrainSeed(value) for value in args.seeds)

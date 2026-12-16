@@ -5,10 +5,27 @@ from pathlib import Path
 import pytest
 import torch
 
-from signalflow.domain import DemandName, Direction, NetworkLayout, TrainSeed
+from signalflow.domain import (
+    MAX_GREEN_S,
+    DemandName,
+    Direction,
+    EvalSeed,
+    NetworkLayout,
+    TrainSeed,
+    TripEnding,
+)
 from signalflow.grid_env import GridEnv, queue_slice
-from signalflow.junctions import compass_approaches, neighbor_map
-from signalflow.observe import APPROACH_ORDER, GRID_OBS_DIM, MIN_GREEN, OBS_DIM, QUEUE_START
+from signalflow.junctions import compass_approaches, lane_owners, neighbor_map
+from signalflow.metrics import summarize
+from signalflow.observe import (
+    APPROACH_ORDER,
+    GREEN_ELAPSED,
+    GRID_OBS_DIM,
+    MIN_GREEN,
+    OBS_DIM,
+    PHASE_NS,
+    QUEUE_START,
+)
 from signalflow.ppo_grid import GridPolicy, _make_policy
 from signalflow.scenarios import _sumolib, _travel_direction, build_network, scenario
 
@@ -50,15 +67,15 @@ def test_local_reward_partitions_the_lanes_and_neighbor_queues_match(tmp_path: P
             queue_slice(observations["B0"])
         )
         assert observations["A0"][OBS_DIM + 8 :] == pytest.approx(0.0)
-        before = {agent: info[agent]["waiting"] for agent in env.agents}
         actions = {agent: 0 for agent in env.agents}
         _obs, rewards, terminations, truncations, info = env.step(actions)
         assert all(not flag for flag in terminations.values())
         assert all(not flag for flag in truncations.values())
         for agent in env.agents:
-            assert rewards[agent] == pytest.approx(before[agent] - info[agent]["waiting"])
+            assert rewards[agent] == pytest.approx(-info[agent]["time_loss_s"])
+            assert rewards[agent] <= 0.0
         assert sum(rewards.values()) == pytest.approx(
-            sum(before.values()) - sum(info[agent]["waiting"] for agent in env.agents)
+            -sum(info[agent]["time_loss_s"] for agent in env.agents)
         )
     finally:
         env.close()
@@ -104,6 +121,62 @@ def test_the_switch_decision_changes_the_action(tmp_path: Path) -> None:
     queued[QUEUE_START : QUEUE_START + 4] = 1.0
     queues = _policy_reading(QUEUE_START)
     assert queues.action("A0", quiet) != queues.action("A0", queued)
+
+
+def test_every_lane_has_one_owner(tmp_path: Path) -> None:
+    net_path = build_network(NetworkLayout.GRID_2X2, tmp_path / "net.xml")
+    owners = lane_owners(net_path)
+    assert set(owners.values()) == {"A0", "A1", "B0", "B1"}
+    # A lane between A0 and A1 is A1's approach, not also A0's exit.
+    assert owners["A0A1_0"] == "A1"
+    assert owners["A0bottom0_0"] == "A0"
+    internal = [lane_id for lane_id in owners if lane_id.startswith(":A0_")]
+    assert internal
+    assert all(owners[lane_id] == "A0" for lane_id in internal)
+
+
+def _episode_time_loss(policy, work_dir: Path) -> tuple[float, float]:
+    spec = scenario(NetworkLayout.GRID_2X2, DemandName.BALANCED)
+    env = GridEnv(spec, decision_interval_s=5, neighbors=False, work_dir=work_dir)
+    try:
+        obs, _info = env.reset(options={"demand_seed": EvalSeed(900_000_000)})
+        reward_sum = 0.0
+        while True:
+            actions = {agent: policy(obs[agent]) for agent in env.agents}
+            obs, rewards, _terminated, truncated, info = env.step(actions)
+            reward_sum += sum(rewards.values())
+            if truncated[env.agents[0]]:
+                trips = info[env.agents[0]]["trips"]
+                break
+    finally:
+        env.close()
+    metrics = summarize(trips)
+    assert metrics.complete
+    trip_sum = sum(trip.time_loss_s for trip in trips if trip.ending is TripEnding.ARRIVED)
+    return reward_sum, trip_sum
+
+
+def _switch_at_min_green(observation) -> int:
+    return 0 if float(observation[PHASE_NS]) < 0.5 else 1
+
+
+def _hold_for_30s(observation) -> int:
+    elapsed_s = float(observation[GREEN_ELAPSED]) * MAX_GREEN_S
+    phase_ns = float(observation[PHASE_NS]) > 0.5
+    switch = elapsed_s >= 25
+    if phase_ns:
+        return 1 if switch else 0
+    return 0 if switch else 1
+
+
+def test_time_loss_reward_matches_tripinfo(tmp_path: Path) -> None:
+    short_reward, short_trips = _episode_time_loss(_switch_at_min_green, tmp_path / "s10")
+    long_reward, long_trips = _episode_time_loss(_hold_for_30s, tmp_path / "s30")
+    # 30 s greens have the lower tripinfo sum, and the reward (already negative) agrees.
+    assert long_trips < short_trips
+    assert long_reward > short_reward
+    for reward_sum, trip_sum in ((short_reward, short_trips), (long_reward, long_trips)):
+        assert abs(-reward_sum - trip_sum) / trip_sum < 0.01
 
 
 def test_grid_env_rejects_one_intersection() -> None:

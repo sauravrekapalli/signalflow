@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Waiting-reward retrain. The time-loss retrain is scripts/run_m5_reward_mac.sh.
+# This script passes --reward delta, which the grid trainer no longer accepts.
+#
 # Milestone 5 fix-up on an Apple M2 Pro (10 cores, 32 GB). macOS bash 3.2.
 #
 # SUMO comes from the eclipse-sumo wheel that `uv sync` installs. The training

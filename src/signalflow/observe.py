@@ -1,12 +1,11 @@
-"""Local observation vector and the waiting-time reward.
+"""Local observation vector, the waiting-time reward, and the grid time-loss reward.
 
-The vector is one intersection. A later 2x2 agent can call the same function
-per junction and append the neighbors' queue features. Those features are not
-in this vector.
+The vector is one intersection. A 2x2 agent calls the same function per junction
+and can append the neighbors' queue features. Those features are not in this vector.
 
-The reward is the negative change in accumulated waiting time on the incoming
-lanes, which is the signal used by SUMO-RL. It is a training signal. The
-number in the results table is still tripinfo ``timeLoss``.
+The single-intersection reward is the negative change in accumulated waiting
+time. The grid reward is the time loss on the lanes that junction owns. Both
+are training signals. The results table is tripinfo ``timeLoss``.
 """
 
 from __future__ import annotations
@@ -141,7 +140,45 @@ def delay_reward(waiting_before: float, waiting_after: float) -> float:
     """``r = -(W_t - W_{t-1})``.
 
     ``W`` is the sum of accumulated waiting time on the incoming lanes. A step
-    that drains the queue is positive. This is not ``timeLoss``.
+    that drains the queue is positive. This is not ``timeLoss``. The grid does
+    not use this function.
     """
 
     return float(waiting_before - waiting_after)
+
+
+def time_loss_seconds(speed_m_s: float, allowed_m_s: float, dt_s: float = 1.0) -> float:
+    """Seconds of time loss for one vehicle over ``dt_s``.
+
+    ``dt * (1 - speed / allowed_speed)``, and 0 when the vehicle is at or
+    above the allowed speed. A stopped vehicle contributes the whole step.
+    An allowed speed of 0 contributes nothing.
+    """
+
+    if speed_m_s < 0.0 or allowed_m_s < 0.0 or dt_s < 0.0:
+        raise ValueError("speed, allowed speed, and dt must be non-negative")
+    if allowed_m_s == 0.0 or dt_s == 0.0:
+        return 0.0
+    fraction = 1.0 - speed_m_s / allowed_m_s
+    if fraction < 0.0:
+        fraction = 0.0
+    return dt_s * fraction
+
+
+def time_loss_reward(loss_s: float) -> float:
+    """Negative seconds of time loss on the lanes one agent owns.
+
+    Each sim second, a vehicle on those lanes adds ``time_loss_seconds``.
+    The owners partition the network, so the sum of the four rewards in a
+    window is minus the time loss on every lane during that window. The sum
+    over the episode is minus the time loss accumulated in the network, which
+    is the sum of tripinfo ``timeLoss`` when every trip finishes. This is the
+    loss during the window, not a difference of two levels, so the episode
+    sum does not telescope to zero. The unit is seconds. A decision on this
+    grid is on the order of the old waiting delta, which PPO already trained
+    with, so there is no extra scale.
+    """
+
+    if loss_s < 0.0:
+        raise ValueError("time loss must be non-negative")
+    return -float(loss_s)

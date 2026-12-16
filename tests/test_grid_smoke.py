@@ -12,7 +12,9 @@ from signalflow.metrics import summarize
 from signalflow.ppo_grid import GridPolicy, run_grid_episode, train_grid
 from signalflow.scenarios import scenario
 
-_HORIZON_S = 180
+# 240 s, not 180. One update on the time-loss reward can hold a green long
+# enough that a vehicle departing at 35 s is still inside the grid at 180 s.
+_HORIZON_S = 240
 _INSERT_END_S = 40
 
 

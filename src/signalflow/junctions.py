@@ -141,6 +141,54 @@ def neighbor_map(net_path: Path) -> dict[str, dict[Direction, str | None]]:
     return found
 
 
+def lane_owners(net_path: Path) -> dict[str, str]:
+    """Every lane's one owner. The grid time-loss reward uses this map.
+
+    An agent owns the lanes that feed its signal, the internal lanes of that
+    junction (``:<junction>_*``), and the lanes that leave the network from
+    it. A lane between two signals is the downstream signal's approach, so
+    it is not also owned upstream. The returned map is checked against every
+    lane in the network. A lane with no owner, or two, is an error.
+    """
+
+    net = _sumolib().net.readNet(str(net_path), withInternal=True)
+    owners: dict[str, str] = {}
+
+    def claim(lane_id: str, owner: str) -> None:
+        previous = owners.get(lane_id)
+        if previous is not None and previous != owner:
+            raise RuntimeError(f"{lane_id} is owned by {previous} and {owner}")
+        owners[lane_id] = owner
+
+    signals = [node for node in net.getNodes() if node.getType() == "traffic_light"]
+    if not signals:
+        raise RuntimeError(f"no traffic lights in {net_path}")
+    for node in signals:
+        owner = node.getID()
+        for connection in node.getConnections():
+            incoming = connection.getFromLane().getID()
+            if not incoming.startswith(":"):
+                claim(incoming, owner)
+            via = connection.getViaLaneID()
+            if via:
+                for lane_id in via.split():
+                    claim(lane_id, owner)
+        for edge in node.getOutgoing():
+            if edge.getToNode().getType() == "traffic_light":
+                continue
+            for lane in edge.getLanes():
+                claim(lane.getID(), owner)
+    present = {lane.getID() for edge in net.getEdges(withInternal=True) for lane in edge.getLanes()}
+    missing = present - owners.keys()
+    unknown = owners.keys() - present
+    if missing or unknown:
+        raise RuntimeError(
+            "lane owners do not partition the network: "
+            f"missing={sorted(missing)} unknown={sorted(unknown)}"
+        )
+    return owners
+
+
 def read_pressure(
     traci, movements: Mapping[GreenPhase, tuple[Movement, ...]]
 ) -> dict[GreenPhase, int]:
