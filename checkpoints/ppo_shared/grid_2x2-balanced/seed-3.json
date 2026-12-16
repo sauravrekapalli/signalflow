@@ -24,7 +24,7 @@
     18,
     19
   ],
-  "git_commit": "ee61c1332f132cd2c1dc87961ac6542d9cb0a621",
+  "git_commit": "ecd07aabd8a8fdf8f0614690210043ee203f8c67",
   "hyperparameters": {
     "adam_eps": 1e-05,
     "batch_size": 256,
@@ -46,6 +46,7 @@
     ],
     "normalize_advantage": true,
     "reward": "time_loss",
+    "reward_norm": "return_std",
     "shared": true,
     "value_clip": null,
     "vf_coef": 0.5
@@ -53,6 +54,20 @@
   "neighbors": false,
   "observation_dim": 13,
   "requested_timesteps": 153600,
+  "return_scale": {
+    "clip": 10.0,
+    "count": [
+      614400.0001000001
+    ],
+    "gamma": 0.99,
+    "mean": [
+      -801.8618036899873
+    ],
+    "shared": true,
+    "var": [
+      83774.29290830919
+    ]
+  },
   "scenario": "grid_2x2-balanced",
   "schema": 1,
   "shared": true,
