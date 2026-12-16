@@ -75,6 +75,20 @@ def official_scenarios() -> tuple[Scenario, ...]:
     return tuple(scenario(layout, demand) for layout in layouts for demand in demands)
 
 
+def single_scenarios() -> tuple[Scenario, ...]:
+    """The two one-signal scenarios. PPO trains on these and not on the grid."""
+
+    return tuple(spec for spec in official_scenarios() if spec.layout is NetworkLayout.SINGLE)
+
+
+def scenario_by_name(name: str) -> Scenario:
+    for spec in official_scenarios():
+        if spec.name == name:
+            return spec
+    known = ", ".join(spec.name for spec in official_scenarios())
+    raise ValueError(f"unknown scenario {name!r}; expected one of {known}")
+
+
 def junction_ids(layout: NetworkLayout) -> tuple[str, ...]:
     columns, rows = _grid_size(layout)
     names = [chr(ord("A") + column) for column in range(columns)]

@@ -45,6 +45,7 @@ class ControllerName(Enum):
     FIXED_TUNED = "fixed_tuned"
     MAX_PRESSURE = "max_pressure"
     RANDOM = "random"
+    PPO = "ppo"
 
 
 class GreenPhase(Enum):

@@ -1,10 +1,10 @@
 # Design
 
-SignalFlow asks whether intersections that see their neighbors beat intersections that act alone, and whether either one beats a tuned baseline. The score is per-vehicle delay in SUMO. Milestone 2 still does not train a policy and does not answer the coordination question. It adds the baselines that comparison will use, and a single-intersection environment whose actions cannot skip yellow.
+SignalFlow asks whether intersections that see their neighbors beat intersections that act alone, and whether either one beats a tuned baseline. The score is per-vehicle delay in SUMO. Milestone 3 trains a PPO policy on one intersection and scores it with the same held-out seeds as the baselines. It does not answer the coordination question. The 2x2 agents are still later.
 
 ## Architecture
 
-The runner is the only thing that steps the simulator for a recorded result. A controller maps the current second to the green it wants next. It does not emit a phase string. `signals.advance` turns that request into a legal light, including yellow.
+A recorded baseline is stepped by the episode runner. A recorded PPO episode is stepped by `SignalEnv`. Both read tripinfo with the same parser, and both refuse a training seed before SUMO starts. A controller maps the current second to the green it wants next. It does not emit a phase string. `signals.advance` turns that request into a legal light, including yellow. The policy's action is the same kind of request, applied every decision instead of every second.
 
 The untuned fixed-time baseline is still not a Python controller. `run_episode` never calls `traci.trafficlight.setRedYellowGreenState`. SUMO keeps the static program written into the network. Controlled episodes set that string every second. Setting it once is not enough: the built-in program would take the light back at the next phase boundary.
 
@@ -15,25 +15,28 @@ flowchart TD
   runner["Episode runner"]
   sumo["SUMO via TraCI"]
   machine["signals.advance"]
-  ctrl["Fixed plan, max-pressure, random"]
+  ctrl["Fixed plan, max-pressure, random, PPO"]
   env["SignalEnv, one intersection"]
-  train["Trainer, later"]
-  evalRun["Held-out evaluation"]
+  train["SB3 PPO"]
+  evalRun["Held-out harness"]
+  records["JSON records"]
   metrics["Metrics from tripinfo"]
-  viz["Figures, later"]
+  viz["Learning curves"]
   cfg --> scn
   scn --> runner
   runner --> sumo
   ctrl -->|"requested green"| machine
   machine -->|"legal phase string"| runner
   env -->|"same machine"| machine
-  train -->|"rollouts, later"| env
+  train -->|"rollouts"| env
   evalRun --> runner
+  evalRun --> env
   sumo -->|"tripinfo"| metrics
-  metrics --> viz
+  metrics --> records
+  records --> viz
 ```
 
-`signalflow-fixed-time` is the static program on one seed. `signalflow-baselines` is all four controllers on the five held-out seeds. Both refuse a training seed before SUMO starts.
+`signalflow-fixed-time` is the static program on one seed. `signalflow-baselines` is all four controllers on the five held-out seeds. `signalflow-eval` writes one JSON record for one controller and one scenario on those same seeds. `signalflow-train` is the PPO run. `signalflow-report` prints the table from the records.
 
 ## Domain types
 
@@ -130,7 +133,7 @@ The reward is the negative change in accumulated waiting time on the intersectio
 
 `eclipse-sumo` 1.29.0 is the wheel. It was the current 1.29 release when this was installed, and `uv.lock` holds that exact version. The wheel's `sumo` package does not put `traci` on the default import path. `sumo_home.py` sets `SUMO_HOME` to that wheel and inserts `SUMO_HOME/tools` on `sys.path`. It overwrites `SUMO_HOME` even if the shell already has one, so a different SUMO on the machine cannot change a run.
 
-Gymnasium 1.4.0 is a dependency, because `SignalEnv` is a `gymnasium.Env`. PettingZoo and Stable-Baselines3 are not. Nothing here trains a policy.
+Gymnasium 1.4.0 is the environment API. Stable-Baselines3 2.9.2 trains PPO and supplies the network. On Linux, PyTorch is pinned to the CPU wheel so CI does not download CUDA, and `device="cpu"` is set in the trainer so a Mac run does not silently switch to MPS. PettingZoo is still not a dependency.
 
 ### Stamp each recorded row
 
@@ -224,6 +227,80 @@ The interval is across seeds. It is not a confidence interval for vehicles insid
 
 Throughput is the same for every controller inside a scenario. Every one of the 80 episodes finished every vehicle, so the count is the demand, and the throughput deviation is the deviation across seeds of that demand. Delay is where the controllers differ.
 
+## PPO
+
+The first learned controller is Stable-Baselines3 PPO, because Unit 7 asks for it and because the library is already tested. If a run fails, the failure is in this environment or in the reward, not in a from-scratch advantage estimator. A discrete action could also be DQN. That is not this milestone. Re-implementing PPO is a later unit, and it needs this run as the thing it has to match.
+
+### Why the update is clipped
+
+PPO changes the policy with a surrogate. For an action that was taken, let `r` be the probability under the new policy divided by the probability under the policy that collected the rollout. The advantage of that action is multiplied by `r`. The objective then clips `r` into `[1 - ε, 1 + ε]` with `ε = 0.2`, and takes the worse of the clipped and unclipped products.
+
+The clip is there because the advantage was computed for the old policy. A large jump in probability makes that advantage a bad estimate of the new policy. Clipping throws away the part of the update that would have moved the probability by more than 20%. The step stays in a neighborhood where the sample is still informative. It is not a trust region with a hard constraint. It is a penalty that stops paying for a bigger step.
+
+The predicted curve, before training, was a noisy rise in episode return over the first few dozen episodes and then a flatten. Two actions and a min-green hold do not need a long climb if the signal is visible. A flat line from the first episode would mean the return is not telling the two phases apart.
+
+### What each hyperparameter does
+
+The published values live in `ppo_config.py`. A smoke test may pass a shorter budget. It does not change that file.
+
+| Name | Value | Role |
+| --- | --- | --- |
+| `learning_rate` | 3e-4 | Adam step size on the clipped objective and the value loss. |
+| `n_steps` | 1024 | Steps collected in each environment before an update. |
+| `n_envs` | 4 | Parallel SUMO processes. One update sees `n_steps * n_envs` transitions. |
+| `batch_size` | 256 | Minibatch size. It divides the rollout so no batch is truncated. |
+| `n_epochs` | 10 | Passes over the same rollout. |
+| `gamma` | 0.99 | Discount per decision. A decision is 5 s, so a minute is about `0.99^12 ≈ 0.89`. |
+| `gae_lambda` | 0.95 | How far generalized advantage estimation looks. `1 / (1 - 0.95) = 20` decisions, about 100 s. |
+| `clip_range` | 0.2 | The `ε` above. |
+| `ent_coef` | 0.01 | Entropy bonus. SB3's default is 0, and a two-action policy can collapse to one phase. |
+| `vf_coef` | 0.5 | Weight on the value-function error. |
+| `max_grad_norm` | 0.5 | Gradient clip. |
+| `net_arch` | 64, 64 | Two hidden layers for both the policy and the value head. The observation is 12 floats. |
+| `normalize_advantage` | true | Advantages in a minibatch are scaled to unit variance. SB3's default. |
+
+`total_timesteps` is 150,000 environment steps, about 200 episodes of one simulated hour. On rush hour the mean waiting time was still falling at 50,000 steps and had flattened by 150,000, judged on train seeds only. The rollout length does not divide 150,000, so Stable-Baselines3 finishes the last rollout and the sidecar records the actual step count.
+
+A second reward, `r = -W_t`, was trained for 100,000 steps on rush hour with algorithm seed 0. It pays for a queue on every decision, so the return does not telescope. On train seeds 0, 1, and 2 the means were 8.736 s, 9.079 s, and 8.741 s. The delta reward at 150,000 steps, same algorithm seed, scored 8.851 s, 9.150 s, and 8.481 s. The level reward's 95th percentile was 48.290 s, 52.290 s, and 47.910 s, against about 20 s for the delta run. The level reward was not kept. The published reward is the delta.
+
+### Reward
+
+The reward is still `r = -(W_t - W_{t-1})` on each decision, with `W` the sum of `traci.lane.getWaitingTime` on the four incoming lanes. A step that drains waiting time is positive. `W` is not `timeLoss`. The held-out table is still tripinfo.
+
+The undiscounted sum of this reward over an episode is `-(W_T - W_0)`. Departures stop at 3300 s and the horizon is 3600 s, so a policy that clears the intersection finishes with `W_T` near 0, and so does a worse policy that cleared it late. The undiscounted return is then about 0 for both. The learning signal is the discounted, bootstrapped advantage. GAE looks about 100 s ahead, and the one-step reward is the change in `W` over those 5 s. That is a local queue signal. It is not a sum of `timeLoss`.
+
+`tests/test_observe.py` checks the telescope on a hand-written waiting series, so the property stays visible.
+
+The episode return is that telescoping sum, so a learning curve of the return sits on zero whenever the intersection starts and ends empty. That flat line is not evidence that the policy stood still. The curve that is plotted is the mean of `W` over the decision steps of the episode, logged as `waiting_mean`. It is still waiting time, not `timeLoss`. The held-out table is the comparison.
+
+### Observations and actions, unchanged
+
+The 12-float observation and the two actions are the Milestone 2 environment. Action 0 requests north-south, action 1 requests east-west. The environment inserts yellow and enforces 10 s minimum green and 60 s maximum green. A decision is every 5 s. The state machine still advances every simulated second, so the 10 s hold is five seconds of real green plus the seconds already shown, not five agent steps.
+
+Max-pressure may request a switch every second. PPO requests every 5 s. That is part of the comparison. Shortening the decision to 1 s would multiply the step count by five for the same hour of traffic, and most of those actions would fall inside a min-green hold the observation already flags.
+
+### Which seeds a training run may see
+
+Each reset draws a demand seed uniformly from `TrainSeed(0)` through `TrainSeed(19)`, using the Gymnasium generator Stable-Baselines3 seeds. Algorithm seeds are `TrainSeed(0)`, `TrainSeed(1)`, and `TrainSeed(2)`. Those two uses of the word seed are different generators: one picks the departure file, the other seeds the network and the action samples.
+
+An explicit `options["demand_seed"]` overrides the pool. Evaluation uses that to pin an `EvalSeed`. The training function rejects an `EvalSeed` before it builds an environment. The harness rejects a `TrainSeed` before it creates a directory. `tests/test_harness.py` checks both refusals.
+
+The checkpoint that is scored is the network at the end of the budget. It is not the iteration with the best training reward, and it is not chosen by looking at held-out delay. If two settings are compared, the comparison is mean `timeLoss` on train seeds 0, 1, and 2, through `train_seed_mean_delay`, which itself rejects an `EvalSeed`.
+
+### How a held-out row is produced
+
+`signalflow-eval` scores one controller on seeds 900000000 through 900000004 and writes one JSON record. Baselines use the Milestone 2 episode functions. PPO loads the zip checkpoint, steps `SignalEnv`, and reads the same tripinfo parser. Evaluation actions are the mode of the categorical (`deterministic=True`), not a sample. The record stores the per-seed mean, the 95th percentile, throughput, the sample standard deviation, and the 95% Student-t interval from `scoring.spread`.
+
+For a baseline the interval is across the five demand seeds. For PPO the headline interval is across the three training seeds. Each of those three numbers is itself the mean over the same five demand seeds, and that inner interval is in the record too. The two headline intervals are not the same kind of uncertainty. The notebook does not treat an overlap between them as a statistical test that mixes both sources. It says whether the three training seeds sit on one side of a baseline.
+
+`signalflow-report` prints the markdown table from the JSON files. `scripts/run_milestone3_mac.sh` saves that printout as `results/heldout.md` and writes the figures under `results/figures/`. This commit does not contain that table. The train-seed scores above chose the frozen budget and the delta reward. They are not a held-out result.
+
+The config hash is the first 16 hex characters of the SHA-256 of the experiment identity: scenario, seeds, controller settings, SUMO version, and for PPO the SHA-256 of each checkpoint. The hash does not include the measured delay or the git commit. `git_commit` is `git rev-parse HEAD` when the record is written.
+
+### Why the records are local JSON
+
+Trackio would ship the curves to a Hugging Face Space. This repo has to regenerate the table and the figures with no token, including in CI. The curve JSON next to each checkpoint is what `curves.plot_scenario` draws. The PNG in `results/figures/` is that plot. A second CSV copy would be another source of the same numbers, so there is not one.
+
 ## What this milestone does not do
 
-It does not build the multi-agent 2x2 environment or feed neighbor queues into the observation. It does not train PPO. It does not claim that coordination helps. The tuned plan is allowed to use a different split at each scenario, which is a time-of-day plan, not an online policy. Incident scenarios are still out of scope.
+It does not build the multi-agent 2x2 environment or feed neighbor queues into the observation. It does not re-implement PPO. It does not claim that coordination helps. The tuned plan is still a fixed schedule per scenario. Incident scenarios are still out of scope. A result in which PPO loses to tuned fixed-time or to max-pressure is a result. Say so from `results/heldout.md` after the Mac run. Do not fill that table from memory.

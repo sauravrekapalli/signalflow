@@ -1,6 +1,6 @@
 # SignalFlow
 
-SignalFlow compares traffic-signal controllers in the SUMO simulator. Each intersection is one agent. The comparison is per-vehicle delay. The runnable baselines are a static program, a plan tuned on training seeds, max-pressure, and a seeded random controller. There is also a Gymnasium environment for one intersection. It does not train a policy.
+SignalFlow compares traffic-signal controllers in the SUMO simulator. Each intersection is one agent. The comparison is per-vehicle delay. The runnable controllers are a static program, a plan tuned on training seeds, max-pressure, a seeded random controller, and a PPO policy trained on the single-intersection environment.
 
 ## Setup
 
@@ -53,6 +53,12 @@ uv run signalflow-baselines
 
 The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 2. That search is not part of the test run. The frozen plans are in `src/signalflow/tuned_plans.py`.
 
+The full PPO training and the held-out comparison are `scripts/run_milestone3_mac.sh`. It trains both single-intersection scenarios, three algorithm seeds, 150,000 steps, then scores every baseline and the checkpoints on the five held-out seeds. CI runs a short smoke training instead of that script. [DESIGN.md](DESIGN.md) records why PPO, the reward, and the seed split.
+
+## Results
+
+There is no held-out PPO table in this commit. After the Mac script, the table is `results/heldout.md`, the per-seed JSON is `results/records/`, and the learning curves are `results/figures/`. Commit those files. Do not retype the numbers.
+
 ## Layout
 
 | Path | What it owns |
@@ -66,7 +72,11 @@ The plans were chosen with `python -m signalflow.tune` on train seeds 0, 1, and 
 | `src/signalflow/control.py` | Controlled episodes, one request per junction |
 | `src/signalflow/env.py` | The single-intersection Gymnasium environment |
 | `src/signalflow/tuned_plans.py` | Plans selected on the train seeds |
-| `src/signalflow/cli.py` | `signalflow-inspect`, `signalflow-fixed-time`, `signalflow-baselines` |
+| `src/signalflow/ppo_config.py` | Frozen PPO hyperparameters |
+| `src/signalflow/train.py` | PPO training on train seeds |
+| `src/signalflow/harness.py` | Held-out evaluation and the JSON record |
+| `src/signalflow/cli.py` | Inspect, baselines, train, eval, and the report |
+| `scripts/run_milestone3_mac.sh` | Full training and held-out eval for the M2 Pro |
 | `tests/` | Behavior tests, including real SUMO runs |
 
 ## License

@@ -53,6 +53,8 @@ class SignalEnv(gym.Env):
         decision_interval_s: int = 5,
         control: bool = True,
         work_dir: Path | None = None,
+        demand_pool: tuple[TrainSeed, ...] | None = None,
+        reward: str = "delta",
     ) -> None:
         super().__init__()
         if scenario is None:
@@ -69,9 +71,19 @@ class SignalEnv(gym.Env):
             )
         if type(decision_interval_s) is not int or decision_interval_s < 1:
             raise ValueError("decision_interval_s must be a positive int")
+        if demand_pool is not None:
+            if len(demand_pool) == 0:
+                raise ValueError("demand_pool must be non-empty")
+            for item in demand_pool:
+                if type(item) is not TrainSeed:
+                    raise TypeError("demand_pool holds TrainSeed values")
         self._scenario = scenario
         self._decision_interval_s = decision_interval_s
+        if reward not in ("delta", "level"):
+            raise ValueError("reward must be 'delta' or 'level'")
         self._control = control
+        self._demand_pool = demand_pool
+        self._reward = reward
         self.action_space = spaces.Discrete(2)
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(OBS_DIM,), dtype=np.float32)
         self.render_mode = None
@@ -85,10 +97,12 @@ class SignalEnv(gym.Env):
         self._state: SignalState = Serving(GreenPhase.NS, 0)
         self._lanes: tuple[tuple[str, float], ...] = ()
         self._waiting = 0.0
+        self._waiting_trace: list[float] = []
         self._time = 0
         self._last_ryg = ""
         self.approach_lane_ids: tuple[str, ...] = ()
         self.tripinfo_path = self._work_dir / "tripinfo.xml"
+        self.demand_seed: TrainSeed | EvalSeed = TrainSeed(0)
 
     def reset(
         self,
@@ -98,12 +112,8 @@ class SignalEnv(gym.Env):
     ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
         self._close_sim()
-        demand: TrainSeed | EvalSeed = TrainSeed(0)
-        if options is not None and "demand_seed" in options:
-            candidate = options["demand_seed"]
-            if type(candidate) is not TrainSeed and type(candidate) is not EvalSeed:
-                raise TypeError("options['demand_seed'] must be a TrainSeed or an EvalSeed")
-            demand = candidate
+        demand = resolve_demand(options, self._demand_pool, self.np_random)
+        self.demand_seed = demand
         _net, tripinfo_path, command = open_episode(self._scenario, demand, self._work_dir)
         self.tripinfo_path = tripinfo_path
         lanes = approach_lanes(_net, _TLS)
@@ -121,6 +131,7 @@ class SignalEnv(gym.Env):
             self._last_ryg = self._traci.trafficlight.getRedYellowGreenState(_TLS)
             self._state = follow_program(None, self._last_ryg)
         self._waiting = self._waiting_sum()
+        self._waiting_trace = []
         return self._observe(), {"time_s": self._time, "ryg": self._last_ryg}
 
     def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
@@ -134,13 +145,20 @@ class SignalEnv(gym.Env):
             self._one_second(requested)
         waiting_after = self._waiting_sum()
         self._waiting = waiting_after
-        reward = delay_reward(waiting_before, waiting_after)
+        self._waiting_trace.append(waiting_after)
+        if self._reward == "delta":
+            reward = delay_reward(waiting_before, waiting_after)
+        else:
+            # The level does not telescope, so a queue that sits there is penalized
+            # on every decision. ``delta`` only pays when W changes.
+            reward = -waiting_after
         truncated = self._time >= self._scenario.horizon_s
         info: dict[str, Any] = {"time_s": self._time, "ryg": self._last_ryg}
         observation = self._observe()
         if truncated:
             trips = self._finish()
-            info = {**info, "trips": trips}
+            waiting_mean = sum(self._waiting_trace) / len(self._waiting_trace)
+            info = {**info, "trips": trips, "waiting_mean": waiting_mean}
         return observation, reward, False, truncated, info
 
     def close(self) -> None:
@@ -199,6 +217,30 @@ class SignalEnv(gym.Env):
         self._traci = None
         if session is not None:
             session.__exit__(None, None, None)
+
+
+def resolve_demand(
+    options: dict[str, Any] | None,
+    pool: tuple[TrainSeed, ...] | None,
+    np_random: np.random.Generator,
+) -> TrainSeed | EvalSeed:
+    """Pick the departure seed for this reset.
+
+    An explicit ``options["demand_seed"]`` wins. That is how evaluation pins a
+    held-out seed. Otherwise a training pool is drawn from ``np_random``, which
+    Gymnasium seeded on ``reset``. With no pool and no option, the seed is
+    ``TrainSeed(0)``, including when ``check_env`` calls ``reset``.
+    """
+
+    if options is not None and "demand_seed" in options:
+        candidate = options["demand_seed"]
+        if type(candidate) is not TrainSeed and type(candidate) is not EvalSeed:
+            raise TypeError("options['demand_seed'] must be a TrainSeed or an EvalSeed")
+        return candidate
+    if pool is not None:
+        index = int(np_random.integers(len(pool)))
+        return pool[index]
+    return TrainSeed(0)
 
 
 def _green_from_action(action: object) -> GreenPhase:
