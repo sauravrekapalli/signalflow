@@ -117,3 +117,9 @@ The frozen settings are 150,000 steps, algorithm seeds 0, 1, and 2, the delta re
 The balanced checkpoints request the other phase on every decision, so every green is 10 s. The observation they trained on did not include how long the current green had already been showing, and the action that ends the green is chosen while the min-green flag is still false. Rush seeds 0, 1, and 2 learned different east-west holds. The sample spread across those three seeds is larger than the spread across the five demand seeds inside one checkpoint.
 
 The observation now includes elapsed green over 60 s. The reward, the step budget, and the 5 s decision are unchanged. `scripts/run_m3_5_mac.sh` retrains both scenarios and rewrites `results/heldout.md`. This notebook does not fill that table ahead of the run.
+
+The M2 Pro run is the table now in `results/heldout.md`. Balanced PPO is still 7.525 s on every training seed, the same as `fixed_tuned`. Rush seeds are 9.237, 8.445, and 8.262, so the headline is 8.648 s (sample standard deviation 0.518) against `fixed_tuned` at 7.675 s. Mean p95 is 19.669 s against 20.658 s. No rush seed beat `fixed_tuned` on the mean.
+
+## 2026-12-16, Milestone 4
+
+PPO is reimplemented in `ppo_scratch.py`. The hyperparameters are the Milestone 3 ones. On CartPole-v1, seed 0, 80,896 environment steps, the mean return over 20 deterministic episodes is 490.6. The training curve in `results/figures/cartpole-ppo-scratch.png` is the sampled return and is lower at the end than that evaluation. `scripts/run_m4_mac.sh` is the traffic run. This notebook does not invent the held-out `ppo_scratch` rows.

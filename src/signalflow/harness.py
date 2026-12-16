@@ -58,12 +58,13 @@ def evaluate_controller(
     """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written."""
 
     require_eval_seeds(seeds)
-    if kind is ControllerName.PPO:
+    if kind in (ControllerName.PPO, ControllerName.PPO_SCRATCH):
         if scenario.layout is not NetworkLayout.SINGLE:
             raise ValueError("PPO is evaluated on the single-intersection environment")
         if not checkpoints:
-            raise ValueError("PPO evaluation needs at least one checkpoint")
-        return _evaluate_ppo(
+            raise ValueError(f"{kind.value} evaluation needs at least one checkpoint")
+        return _evaluate_learned(
+            kind,
             scenario,
             seeds,
             work_dir,
@@ -130,7 +131,8 @@ def train_seed_mean_delay(
     return sum(losses) / len(losses)
 
 
-def _evaluate_ppo(
+def _evaluate_learned(
+    kind: ControllerName,
     scenario: Scenario,
     seeds: tuple[EvalSeed, ...],
     work_dir: Path,
@@ -153,7 +155,14 @@ def _evaluate_ppo(
                 f"{checkpoint} observation_dim is {obs_dim}, this environment is {OBS_DIM}. "
                 "Retrain the checkpoint. The Milestone 3 zips do not see green elapsed time."
             )
-        model = load_policy(checkpoint)
+        if kind is ControllerName.PPO_SCRATCH:
+            from signalflow.ppo_scratch import ALGORITHM, ScratchPolicy
+
+            if sidecar.get("algorithm") != ALGORITHM:
+                raise ValueError(f"{checkpoint} is not a {ALGORITHM} checkpoint")
+            model = ScratchPolicy.load(checkpoint)
+        else:
+            model = load_policy(checkpoint)
         scores: list[SeedScore] = []
         for seed in seeds:
             trips = run_policy_episode(
@@ -164,7 +173,7 @@ def _evaluate_ppo(
                 decision_interval_s=interval,
                 deterministic=deterministic,
             )
-            scores.append(_score(ControllerName.PPO, scenario, seed, trips))
+            scores.append(_score(kind, scenario, seed, trips))
         digest = sha256_file(checkpoint)
         runs.append(
             TrainingRun(
@@ -187,14 +196,14 @@ def _evaluate_ppo(
             }
         )
     config = _identity(
-        ControllerName.PPO,
+        kind,
         scenario,
         seeds,
         {"checkpoints": settings, "deterministic_eval": deterministic},
     )
     return EvalRecord(
         schema=SCHEMA,
-        controller=ControllerName.PPO.value,
+        controller=kind.value,
         scenario=scenario.name,
         seeds=tuple(seed.value for seed in seeds),
         git_commit=git_commit(),
