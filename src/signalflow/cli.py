@@ -1,0 +1,123 @@
+"""Command line entry points for network inspection and fixed-time runs."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+from signalflow.domain import DemandName, EvalSeed, IncompleteEpisode, NetworkLayout
+from signalflow.metrics import summarize
+from signalflow.runner import evaluate_fixed_time, inspect_network, run_episode
+from signalflow.scenarios import official_scenarios, scenario
+
+_DEMO_HORIZON_S = 250
+_DEMO_INSERT_END_S = 80
+
+
+def inspect(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Run a headless SUMO episode and print signals, lanes, and a determinism check."
+    )
+    parser.add_argument("--seed", type=int, default=900_000_000)
+    parser.add_argument("--work-dir", type=Path)
+    args = parser.parse_args(argv)
+    seed = _eval_seed(parser, args.seed)
+    work_root = args.work_dir
+    if work_root is None:
+        with tempfile.TemporaryDirectory() as directory:
+            _inspect(seed, Path(directory))
+        return
+    work_root.mkdir(parents=True, exist_ok=True)
+    _inspect(seed, work_root)
+
+
+def fixed_time(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Run the static signal program on every official scenario and print delay."
+    )
+    parser.add_argument("--seed", type=int, default=900_000_000)
+    parser.add_argument("--work-dir", type=Path)
+    args = parser.parse_args(argv)
+    seed = _eval_seed(parser, args.seed)
+    if args.work_dir is None:
+        with tempfile.TemporaryDirectory() as directory:
+            _fixed_time(seed, Path(directory))
+        return
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    _fixed_time(seed, args.work_dir)
+
+
+def _inspect(seed: EvalSeed, work_root: Path) -> None:
+    for layout in (NetworkLayout.SINGLE, NetworkLayout.GRID_2X2):
+        report = inspect_network(layout, work_root / layout.value / "inspect")
+        print(f"layout: {layout.value}")
+        print(f"lanes: {report.lane_count}")
+        print(f"traffic_lights: {len(report.signals)}")
+        for program in report.signals:
+            unique_lanes = tuple(dict.fromkeys(program.controlled_lanes))
+            print(f"  {program.tls_id}")
+            print(f"    links: {program.link_count}")
+            print(f"    controlled_lanes: {len(unique_lanes)}")
+            for index, phase in enumerate(program.phases):
+                print(f"    phase {index}: {phase.duration_s:g}s {phase.state}")
+        for observation in report.observations:
+            if observation.tls_id != report.signals[0].tls_id:
+                continue
+            print(f"  state t={observation.time_s:g} {observation.state}")
+        demo = scenario(
+            layout,
+            DemandName.BALANCED,
+            horizon_s=_DEMO_HORIZON_S,
+            insert_end_s=_DEMO_INSERT_END_S,
+        )
+        first = run_episode(demo, seed, work_root / layout.value / "run-1")
+        second = run_episode(demo, seed, work_root / layout.value / "run-2")
+        metrics = summarize(first)
+        print(
+            "  determinism:"
+            f" identical={first == second}"
+            f" throughput={metrics.throughput}"
+            f" unfinished={metrics.unfinished}"
+            f" teleports={metrics.teleports}"
+            f" removed={metrics.removed}"
+            f" mean_delay_s={_fmt(metrics.mean_time_loss_s)}"
+            f" p95_delay_s={_fmt(metrics.p95_time_loss_s)}"
+        )
+
+
+def _fixed_time(seed: EvalSeed, work_root: Path) -> None:
+    print("controller: fixed_time")
+    print(f"seed: {seed.value}")
+    print("scenario throughput mean_delay_s p95_delay_s unfinished teleports removed config_hash")
+    for spec in official_scenarios():
+        try:
+            result = evaluate_fixed_time(spec, seed, work_root / spec.name)
+        except IncompleteEpisode as exc:
+            print(f"{spec.name} {exc}", file=sys.stderr)
+            raise SystemExit(1) from exc
+        print(
+            f"{result.scenario.name}"
+            f" {result.throughput}"
+            f" {result.mean_time_loss_s:.3f}"
+            f" {result.p95_time_loss_s:.3f}"
+            f" {result.unfinished}"
+            f" {result.teleports}"
+            f" {result.removed}"
+            f" {result.config_hash}"
+        )
+        print(f"  git_commit: {result.git_commit}")
+
+
+def _eval_seed(parser: argparse.ArgumentParser, value: int) -> EvalSeed:
+    try:
+        return EvalSeed(value)
+    except (TypeError, ValueError) as exc:
+        parser.error(str(exc))
+
+
+def _fmt(value: float | None) -> str:
+    if value is None:
+        return "undefined"
+    return f"{value:.3f}"

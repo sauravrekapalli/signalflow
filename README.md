@@ -1,2 +1,61 @@
-# signalflow
-Multi-agent reinforcement learning for coordinated traffic signal control on SUMO
+# SignalFlow
+
+SignalFlow compares traffic-signal controllers in the SUMO simulator. Each intersection is one agent. The comparison is per-vehicle delay. This milestone builds the simulator setup, the demand, and that delay metric. It does not train a policy.
+
+## Setup
+
+Install [uv](https://docs.astral.sh/uv/), then from the repository root:
+
+```bash
+./scripts/setup.sh
+```
+
+The script creates the environment from `uv.lock` and prints the SUMO version. The locked simulator is SUMO 1.29.0 from the `eclipse-sumo` package.
+
+Run the tests:
+
+```bash
+uv run pytest
+```
+
+Lint:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+```
+
+GitHub Actions runs those same commands on Ubuntu, with no display.
+
+## Run
+
+Print traffic-light ids, phases, and lane counts, then repeat a short episode on one seed:
+
+```bash
+uv run signalflow-inspect
+```
+
+You should see one traffic light (`A0`) on the single intersection and four (`A0`, `A1`, `B0`, `B1`) on the 2x2 grid. The two runs with the same seed print `identical=True`.
+
+Print delay for the four official scenarios on held-out seed `900000000`:
+
+```bash
+uv run signalflow-fixed-time
+```
+
+Add `--work-dir DIR` to keep the network, route file, and `tripinfo.xml`. The numbers from that command are in [PROGRESS.md](PROGRESS.md). The reasons for the setup are in [DESIGN.md](DESIGN.md).
+
+## Layout
+
+| Path | What it owns |
+| --- | --- |
+| `src/signalflow/domain.py` | Seeds, scenarios, trips, and the result type |
+| `src/signalflow/scenarios.py` | Network generation and seeded departures |
+| `src/signalflow/metrics.py` | Tripinfo parsing and delay |
+| `src/signalflow/runner.py` | The TraCI episode loop |
+| `src/signalflow/cli.py` | The two commands above |
+| `tests/` | Behavior tests, including real SUMO runs |
+
+## License
+
+This repository is MIT. SUMO itself is EPL-2.0 OR GPL-2.0-or-later. `uv sync` installs the SUMO binaries. This repository does not vendor them.
