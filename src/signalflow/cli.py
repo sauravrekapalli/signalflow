@@ -1,4 +1,4 @@
-"""Command line entry points for network inspection and fixed-time runs."""
+"""Command line entry points for inspection, baselines, training, and evaluation."""
 
 from __future__ import annotations
 
@@ -7,11 +7,23 @@ import sys
 import tempfile
 from pathlib import Path
 
-from signalflow.domain import DemandName, EvalSeed, IncompleteEpisode, NetworkLayout
+from signalflow.curves import plot_checkpoint_dir
+from signalflow.domain import (
+    ControllerName,
+    DemandName,
+    EvalSeed,
+    IncompleteEpisode,
+    NetworkLayout,
+    TrainSeed,
+)
 from signalflow.evaluate import HELDOUT_SEEDS, iter_baseline_rows
+from signalflow.harness import evaluate_controller, save_evaluation
 from signalflow.metrics import summarize
+from signalflow.ppo_config import BATCH_SIZE, N_ENVS, N_STEPS, TOTAL_TIMESTEPS
+from signalflow.records import load_records, render_table, render_training_seeds
 from signalflow.runner import evaluate_fixed_time, inspect_network, run_episode
-from signalflow.scenarios import official_scenarios, scenario
+from signalflow.scenarios import official_scenarios, scenario, scenario_by_name
+from signalflow.train import default_algorithm_seeds, train_scenario
 
 _DEMO_HORIZON_S = 250
 _DEMO_INSERT_END_S = 80
@@ -70,6 +82,129 @@ def baselines(argv: list[str] | None = None) -> None:
         return
     args.work_dir.mkdir(parents=True, exist_ok=True)
     _baselines(args.work_dir)
+
+
+def evaluate(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Evaluate a controller on the held-out seeds and write a JSON record. "
+            "The table is rendered from those records."
+        )
+    )
+    parser.add_argument("--scenario", required=True)
+    parser.add_argument("--controller", choices=[kind.value for kind in ControllerName])
+    parser.add_argument(
+        "--baselines",
+        action="store_true",
+        help="Score fixed_time, fixed_tuned, max_pressure, and random.",
+    )
+    parser.add_argument("--checkpoint", type=Path, action="append", default=[])
+    parser.add_argument("--out-dir", type=Path, default=Path("results/records"))
+    parser.add_argument("--work-dir", type=Path)
+    args = parser.parse_args(argv)
+    spec = _scenario(parser, args.scenario)
+    if args.baselines == (args.controller is not None):
+        parser.error("pass either --baselines or --controller")
+    kinds = (
+        (
+            ControllerName.FIXED_TIME,
+            ControllerName.FIXED_TUNED,
+            ControllerName.MAX_PRESSURE,
+            ControllerName.RANDOM,
+        )
+        if args.baselines
+        else (ControllerName(args.controller),)
+    )
+    checkpoints = tuple(args.checkpoint)
+    if ControllerName.PPO in kinds and not checkpoints:
+        default_dir = Path("checkpoints/ppo") / spec.name
+        checkpoints = tuple(sorted(default_dir.glob("seed-*.zip")))
+        if not checkpoints:
+            parser.error(f"no checkpoints in {default_dir}")
+
+    def _run(work_root: Path) -> None:
+        for kind in kinds:
+            record = evaluate_controller(
+                kind,
+                spec,
+                HELDOUT_SEEDS,
+                work_root / spec.name / kind.value,
+                checkpoints=checkpoints if kind is ControllerName.PPO else (),
+            )
+            path = save_evaluation(record, args.out_dir)
+            print(
+                f"wrote {path} {record.config_hash} "
+                f"mean={_fmt(record.summary.mean_time_loss_s)} "
+                f"over={record.summary.n} {record.summary.over}"
+            )
+
+    if args.work_dir is None:
+        with tempfile.TemporaryDirectory() as directory:
+            _run(Path(directory))
+        return
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    _run(args.work_dir)
+
+
+def train(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Train PPO on one single-intersection scenario. Train seeds only."
+    )
+    parser.add_argument("--scenario", required=True)
+    parser.add_argument("--timesteps", type=int, default=TOTAL_TIMESTEPS)
+    parser.add_argument("--seed", type=int, action="append", dest="seeds")
+    parser.add_argument("--n-envs", type=int, default=N_ENVS)
+    parser.add_argument("--n-steps", type=int, default=N_STEPS)
+    parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
+    parser.add_argument("--reward", choices=("delta", "level"), default="delta")
+    parser.add_argument("--out-dir", type=Path)
+    args = parser.parse_args(argv)
+    spec = _scenario(parser, args.scenario)
+    if spec.layout is not NetworkLayout.SINGLE:
+        parser.error("PPO trains on a single-intersection scenario")
+    try:
+        algorithm_seeds = (
+            default_algorithm_seeds()
+            if not args.seeds
+            else tuple(TrainSeed(value) for value in args.seeds)
+        )
+    except (TypeError, ValueError) as exc:
+        parser.error(str(exc))
+    out_dir = args.out_dir if args.out_dir is not None else Path("checkpoints/ppo") / spec.name
+    written = train_scenario(
+        spec,
+        out_dir,
+        algorithm_seeds=algorithm_seeds,
+        total_timesteps=args.timesteps,
+        n_envs=args.n_envs,
+        n_steps=args.n_steps,
+        batch_size=args.batch_size,
+        reward=args.reward,
+    )
+    for path in written:
+        print(path)
+
+
+def report(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Render the held-out table from result records and write learning-curve figures."
+        )
+    )
+    parser.add_argument("--records", type=Path, default=Path("results/records"))
+    parser.add_argument("--checkpoints", type=Path, default=Path("checkpoints/ppo"))
+    parser.add_argument("--figures", type=Path, default=Path("results/figures"))
+    parser.add_argument("--write-figures", action="store_true")
+    args = parser.parse_args(argv)
+    records = load_records(args.records)
+    print(render_table(records))
+    training = render_training_seeds(records)
+    if training:
+        print()
+        print(training)
+    if args.write_figures:
+        for path in plot_checkpoint_dir(args.checkpoints, args.figures):
+            print(f"wrote {path}")
 
 
 def _baselines(work_root: Path) -> None:
@@ -151,6 +286,13 @@ def _fixed_time(seed: EvalSeed, work_root: Path) -> None:
             f" {result.config_hash}"
         )
         print(f"  git_commit: {result.git_commit}")
+
+
+def _scenario(parser: argparse.ArgumentParser, name: str):
+    try:
+        return scenario_by_name(name)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def _eval_seed(parser: argparse.ArgumentParser, value: int) -> EvalSeed:

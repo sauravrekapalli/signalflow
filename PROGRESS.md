@@ -105,3 +105,9 @@ On the balanced grid, max-pressure's interval (14.375 to 14.946) sits below the 
 ### What is not claimed
 
 No learned policy was trained. The environment does not yet pass neighbor queues to an agent. The tuned plan is a fixed schedule per scenario, not an online policy, and it was fit on three seeds. Five held-out seeds is a small sample. Where intervals overlap, this notebook does not call a winner.
+
+## 2026-12-16, Milestone 3
+
+The harness and the PPO trainer are in the tree. The held-out comparison of PPO with the four baselines is not in this notebook yet. `scripts/run_milestone3_mac.sh` writes it to `results/heldout.md` from `results/records/`. Commit that file after the run. Do not type a table from a partial run.
+
+The frozen settings are 150,000 steps, algorithm seeds 0, 1, and 2, the delta reward, and four environments. DESIGN.md records the train-seed comparison that kept the delta reward and stopped at 150,000 steps. Those scores are not held-out.
