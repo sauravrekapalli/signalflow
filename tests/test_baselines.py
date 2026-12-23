@@ -6,6 +6,7 @@ Five seeds, 900000000 through 900000004. The same tuple is what
 
 from pathlib import Path
 
+from signalflow.domain import NetworkLayout
 from signalflow.evaluate import HELDOUT_SEEDS, iter_baseline_rows
 from signalflow.scenarios import official_scenarios
 
@@ -185,7 +186,11 @@ def test_heldout_seeds_are_not_training_seeds() -> None:
 
 
 def test_baselines_on_heldout_seeds(tmp_path: Path) -> None:
-    rows = list(iter_baseline_rows(official_scenarios(), HELDOUT_SEEDS, tmp_path))
+    # Locked numbers cover single and 2x2. 3x3 baselines are scored on the Mac run.
+    locked = tuple(
+        spec for spec in official_scenarios() if spec.layout is not NetworkLayout.GRID_3X3
+    )
+    rows = list(iter_baseline_rows(locked, HELDOUT_SEEDS, tmp_path))
     assert len(rows) == len(_HELD_OUT)
     for row in rows:
         expected = _HELD_OUT[(row.scenario_name, row.controller.value)]

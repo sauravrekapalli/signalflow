@@ -49,11 +49,11 @@ class SignalController(Protocol):
 class FixedPlan:
     """One green split and a two-axis offset.
 
-    ``ew_offset_s`` advances column B. ``ns_offset_s`` advances row 1.
-    ``B1`` gets the sum. Positive means that junction's clock is ahead, so
-    its green starts earlier. An eastbound wave delays column B, which is a
-    negative east-west offset. The cycle length is the two greens plus two
-    yellows. It is not a separate knob.
+    ``ew_offset_s`` is the per-column advance (column A is 0, B is one step,
+    C is two). ``ns_offset_s`` is the per-row advance (row 0 is 0). Positive
+    means that junction's clock is ahead, so its green starts earlier. An
+    eastbound wave uses a negative east-west offset. The cycle length is the
+    two greens plus two yellows. It is not a separate knob.
     """
 
     ns_green_s: int
@@ -77,12 +77,11 @@ class FixedPlan:
     def offset_for(self, tls_id: str) -> int:
         if len(tls_id) < 2 or not tls_id[0].isalpha() or not tls_id[1:].isdigit():
             raise ValueError(f"unexpected traffic light id {tls_id}")
-        offset = 0
-        if tls_id[0] != "A":
-            offset += self.ew_offset_s
-        if int(tls_id[1:]) != 0:
-            offset += self.ns_offset_s
-        return offset
+        column = ord(tls_id[0]) - ord("A")
+        row = int(tls_id[1:])
+        if column < 0 or row < 0:
+            raise ValueError(f"unexpected traffic light id {tls_id}")
+        return column * self.ew_offset_s + row * self.ns_offset_s
 
 
 class FixedPlanController:

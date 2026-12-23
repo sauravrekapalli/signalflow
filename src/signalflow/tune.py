@@ -228,7 +228,7 @@ def main() -> None:
                 workers=workers,
             )
             print(f"SPLIT {spec.name} {plan} train_mean={score:.3f}", flush=True)
-            if spec.layout is NetworkLayout.GRID_2X2:
+            if spec.layout.is_grid:
                 plan, score, _rows = search(
                     spec,
                     offset_candidates(plan),

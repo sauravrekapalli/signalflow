@@ -27,7 +27,13 @@ from signalflow.observe import (
     QUEUE_START,
 )
 from signalflow.ppo_grid import GridPolicy, _make_policy
-from signalflow.scenarios import _sumolib, _travel_direction, build_network, scenario
+from signalflow.scenarios import (
+    _sumolib,
+    _travel_direction,
+    build_network,
+    junction_ids,
+    scenario,
+)
 
 
 def test_every_junction_uses_the_same_compass_order(tmp_path: Path) -> None:
@@ -84,7 +90,13 @@ def test_local_reward_partitions_the_lanes_and_neighbor_queues_match(tmp_path: P
 def _policy_reading(index: int) -> GridPolicy:
     """A shared policy whose action is the sign of one observation coordinate."""
 
-    policy = _make_policy(shared=True, neighbors=False, hidden=(4,), seed=0)
+    policy = _make_policy(
+        junction_ids(NetworkLayout.GRID_2X2),
+        shared=True,
+        neighbors=False,
+        hidden=(4,),
+        seed=0,
+    )
     net = policy.modules()[0]
     with torch.no_grad():
         for param in net.parameters():
@@ -181,7 +193,7 @@ def test_time_loss_reward_matches_tripinfo(tmp_path: Path) -> None:
 
 def test_grid_env_rejects_one_intersection() -> None:
     spec = scenario(NetworkLayout.SINGLE, DemandName.BALANCED, horizon_s=10, insert_end_s=5)
-    with pytest.raises(ValueError, match="2x2"):
+    with pytest.raises(ValueError, match="grid layout"):
         GridEnv(spec)
 
 

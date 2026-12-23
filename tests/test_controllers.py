@@ -50,10 +50,16 @@ def test_offsets_are_one_per_axis() -> None:
     assert plan.offset_for("B0") == -13
     assert plan.offset_for("A1") == 14
     assert plan.offset_for("B1") == 1
+    # Column and row scale on a larger grid.
+    assert plan.offset_for("C2") == 2 * (-13) + 2 * 14
 
 
 def test_through_movements_are_two_per_phase(tmp_path: Path) -> None:
-    for layout, count in ((NetworkLayout.SINGLE, 1), (NetworkLayout.GRID_2X2, 4)):
+    for layout, count in (
+        (NetworkLayout.SINGLE, 1),
+        (NetworkLayout.GRID_2X2, 4),
+        (NetworkLayout.GRID_3X3, 9),
+    ):
         net = build_network(layout, tmp_path / layout.value / "net.xml")
         movements = through_movements(net)
         assert len(movements) == count

@@ -24,6 +24,26 @@ YELLOW_S = 4
 class NetworkLayout(Enum):
     SINGLE = "single"
     GRID_2X2 = "grid_2x2"
+    GRID_3X3 = "grid_3x3"
+
+    @property
+    def grid_size(self) -> tuple[int, int]:
+        """Junction columns and rows. SINGLE is 1x1 for netgenerate."""
+
+        if self is NetworkLayout.SINGLE:
+            return (1, 1)
+        if self is NetworkLayout.GRID_2X2:
+            return (2, 2)
+        if self is NetworkLayout.GRID_3X3:
+            return (3, 3)
+        raise AssertionError(self)
+
+    @property
+    def is_grid(self) -> bool:
+        """True when more than one junction shares the network."""
+
+        columns, rows = self.grid_size
+        return columns * rows > 1
 
 
 class DemandName(Enum):

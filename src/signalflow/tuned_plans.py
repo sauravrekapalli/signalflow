@@ -29,6 +29,9 @@ TUNED: dict[tuple[NetworkLayout, DemandName], FixedPlan] = {
     (NetworkLayout.SINGLE, DemandName.RUSH_EW): FixedPlan(10, 22),
     (NetworkLayout.GRID_2X2, DemandName.BALANCED): FixedPlan(30, 30),
     (NetworkLayout.GRID_2X2, DemandName.RUSH_EW): FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17),
+    # Provisional: same splits as the 2x2 winners until a dedicated 3x3 tune.
+    (NetworkLayout.GRID_3X3, DemandName.BALANCED): FixedPlan(30, 30),
+    (NetworkLayout.GRID_3X3, DemandName.RUSH_EW): FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17),
 }
 
 

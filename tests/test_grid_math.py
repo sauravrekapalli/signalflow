@@ -23,7 +23,9 @@ from signalflow.ppo_grid import (
     train_grid,
 )
 from signalflow.ppo_scratch import _update, generalized_advantage
-from signalflow.scenarios import scenario
+from signalflow.scenarios import junction_ids, scenario
+
+_AGENTS = junction_ids(NetworkLayout.GRID_2X2)
 
 
 def test_neighbor_block_keeps_the_local_vector_and_zeros_a_missing_side() -> None:
@@ -77,13 +79,13 @@ def test_truncation_bootstraps_and_termination_does_not() -> None:
 
 
 def test_shared_policy_is_one_module_and_independent_policies_are_not() -> None:
-    shared = _make_policy(True, False, (32, 32), seed=0)
+    shared = _make_policy(_AGENTS, True, False, (32, 32), seed=0)
     assert shared.modules()[0] is shared._nets["A0"]
     assert shared._nets["A0"] is shared._nets["B1"]
     zeros = np.zeros(OBS_DIM, dtype=np.float32)
     assert shared.action("A0", zeros) == shared.action("B1", zeros)
 
-    separate = _make_policy(False, False, (32, 32), seed=0)
+    separate = _make_policy(_AGENTS, False, False, (32, 32), seed=0)
     assert separate._nets["A0"] is not separate._nets["B1"]
     with torch.no_grad():
         separate._nets["A0"].policy_head.bias.copy_(torch.tensor([5.0, 0.0]))
@@ -92,7 +94,7 @@ def test_shared_policy_is_one_module_and_independent_policies_are_not() -> None:
 
 
 def test_an_independent_update_does_not_change_the_other_intersection(tmp_path: Path) -> None:
-    policy = _make_policy(False, False, (32, 32), seed=1)
+    policy = _make_policy(_AGENTS, False, False, (32, 32), seed=1)
     batch = _fake_rollout(OBS_DIM)
     before = {
         agent: {key: value.clone() for key, value in net.state_dict().items()}
@@ -128,7 +130,7 @@ def test_an_independent_update_does_not_change_the_other_intersection(tmp_path: 
 
 
 def test_a_shared_update_consumes_every_agents_columns() -> None:
-    policy = _make_policy(True, False, (32, 32), seed=2)
+    policy = _make_policy(_AGENTS, True, False, (32, 32), seed=2)
     batch = _fake_rollout(OBS_DIM)
     columns = agent_columns(batch["rewards"])
     assert columns.shape[1] == 2 * 4
@@ -153,7 +155,7 @@ def test_a_shared_update_consumes_every_agents_columns() -> None:
 
 def test_grid_training_refuses_one_intersection(tmp_path: Path) -> None:
     single = scenario(NetworkLayout.SINGLE, DemandName.BALANCED)
-    with pytest.raises(ValueError, match="2x2"):
+    with pytest.raises(ValueError, match="grid layout"):
         train_grid(
             single,
             tmp_path,
@@ -213,7 +215,7 @@ def test_a_finished_episode_drops_its_return() -> None:
 
 
 def test_a_checkpoint_round_trips_the_return_scale(tmp_path: Path) -> None:
-    policy = _make_policy(True, False, (8,), 0)
+    policy = _make_policy(_AGENTS, True, False, (8,), 0)
     policy.return_scale = {
         "clip": 10.0,
         "count": [3.0],
@@ -226,7 +228,7 @@ def test_a_checkpoint_round_trips_the_return_scale(tmp_path: Path) -> None:
     policy.save(path)
     loaded = GridPolicy.load(path)
     assert loaded.return_scale == policy.return_scale
-    bare = _make_policy(True, False, (8,), 0)
+    bare = _make_policy(_AGENTS, True, False, (8,), 0)
     bare_path = tmp_path / "bare.pt"
     bare.save(bare_path)
     assert GridPolicy.load(bare_path).return_scale is None

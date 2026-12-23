@@ -99,12 +99,22 @@ def evaluate(argv: list[str] | None = None) -> None:
         help="Score fixed_time, fixed_tuned, max_pressure, and random.",
     )
     parser.add_argument("--checkpoint", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--allow-transfer",
+        action="store_true",
+        help=(
+            "Allow a shared or neighbor checkpoint trained on another grid "
+            "to remount onto this scenario (zero-shot transfer)."
+        ),
+    )
     parser.add_argument("--out-dir", type=Path, default=Path("results/records"))
     parser.add_argument("--work-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
     if args.baselines == (args.controller is not None):
         parser.error("pass either --baselines or --controller")
+    if args.allow_transfer and args.baselines:
+        parser.error("--allow-transfer applies to learned controllers only")
     kinds = (
         (
             ControllerName.FIXED_TIME,
@@ -125,6 +135,8 @@ def evaluate(argv: list[str] | None = None) -> None:
     }
     if any(kind in learned for kind in kinds) and not checkpoints:
         kind = next(kind for kind in kinds if kind in learned)
+        if args.allow_transfer:
+            parser.error("--allow-transfer needs explicit --checkpoint paths")
         default_dir = _checkpoint_dir(kind, spec.name)
         pattern = "seed-*.zip" if kind is ControllerName.PPO else "seed-*.pt"
         checkpoints = tuple(sorted(default_dir.glob(pattern)))
@@ -139,6 +151,7 @@ def evaluate(argv: list[str] | None = None) -> None:
                 HELDOUT_SEEDS,
                 work_root / spec.name / kind.value,
                 checkpoints=checkpoints if kind in learned else (),
+                allow_transfer=args.allow_transfer,
             )
             path = save_evaluation(record, args.out_dir)
             print(
@@ -157,7 +170,7 @@ def evaluate(argv: list[str] | None = None) -> None:
 
 def train(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Train PPO on one scenario. Grid arms are the 2x2 only."
+        description="Train PPO on one scenario. Grid arms need a grid layout."
     )
     parser.add_argument("--scenario", required=True)
     parser.add_argument(
@@ -175,8 +188,8 @@ def train(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
     grid_algorithm = args.algorithm in ("independent", "shared", "neighbors")
-    if grid_algorithm and spec.layout is not NetworkLayout.GRID_2X2:
-        parser.error("independent, shared, and neighbors train on the 2x2")
+    if grid_algorithm and not spec.layout.is_grid:
+        parser.error("independent, shared, and neighbors train on a grid layout")
     if not grid_algorithm and spec.layout is not NetworkLayout.SINGLE:
         parser.error("PPO trains on a single-intersection scenario")
     if grid_algorithm and args.reward != "time_loss":
@@ -310,7 +323,7 @@ def _baselines(work_root: Path) -> None:
 
 
 def _inspect(seed: EvalSeed, work_root: Path) -> None:
-    for layout in (NetworkLayout.SINGLE, NetworkLayout.GRID_2X2):
+    for layout in (NetworkLayout.SINGLE, NetworkLayout.GRID_2X2, NetworkLayout.GRID_3X3):
         report = inspect_network(layout, work_root / layout.value / "inspect")
         print(f"layout: {layout.value}")
         print(f"lanes: {report.lane_count}")

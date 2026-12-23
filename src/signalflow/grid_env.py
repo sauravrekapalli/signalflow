@@ -1,4 +1,4 @@
-"""Parallel environment for the four intersections of the 2x2.
+"""Parallel environment for an N x N signal grid.
 
 The step API is the PettingZoo parallel shape: one dict per agents, rewards,
 terminations, and truncations. PettingZoo is not imported. Every agent acts
@@ -53,7 +53,7 @@ from signalflow.signals import advance, phase_string
 
 
 class GridEnv(gym.Env):
-    """Four signals, one SUMO process. ``step`` takes a dict of actions."""
+    """One SUMO process for every junction on a grid. ``step`` takes a dict of actions."""
 
     metadata = {"render_modes": []}
 
@@ -74,8 +74,8 @@ class GridEnv(gym.Env):
                 horizon_s=OFFICIAL_HORIZON_S,
                 insert_end_s=OFFICIAL_INSERT_END_S,
             )
-        if scenario.layout is not NetworkLayout.GRID_2X2:
-            raise ValueError("GridEnv is the 2x2. One intersection is SignalEnv.")
+        if not scenario.layout.is_grid:
+            raise ValueError("GridEnv needs a grid layout. One intersection is SignalEnv.")
         if type(decision_interval_s) is not int or decision_interval_s < 1:
             raise ValueError("decision_interval_s must be a positive int")
         if type(neighbors) is not bool:
@@ -90,7 +90,7 @@ class GridEnv(gym.Env):
         self._decision_interval_s = decision_interval_s
         self._neighbors = neighbors
         self._demand_pool = demand_pool
-        self.possible_agents = junction_ids(NetworkLayout.GRID_2X2)
+        self.possible_agents = junction_ids(scenario.layout)
         self.agents = self.possible_agents
         self._obs_dim = GRID_OBS_DIM if neighbors else OBS_DIM
         box = spaces.Box(low=0.0, high=1.0, shape=(self._obs_dim,), dtype=np.float32)

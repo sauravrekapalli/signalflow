@@ -28,6 +28,8 @@ _CONTROLLER_ORDER = {
     "ppo_independent": 6,
     "ppo_shared": 7,
     "ppo_neighbors": 8,
+    "ppo_shared_zeroshot_grid_2x2": 9,
+    "ppo_neighbors_zeroshot_grid_2x2": 10,
 }
 
 _SPREAD_LABEL = {

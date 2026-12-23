@@ -70,9 +70,15 @@ def scenario(
 
 
 def official_scenarios() -> tuple[Scenario, ...]:
-    layouts = (NetworkLayout.SINGLE, NetworkLayout.GRID_2X2)
+    layouts = (NetworkLayout.SINGLE, NetworkLayout.GRID_2X2, NetworkLayout.GRID_3X3)
     demands = (DemandName.BALANCED, DemandName.RUSH_EW)
     return tuple(scenario(layout, demand) for layout in layouts for demand in demands)
+
+
+def grid_scenarios() -> tuple[Scenario, ...]:
+    """Official scenarios whose layout is a multi-junction grid."""
+
+    return tuple(spec for spec in official_scenarios() if spec.layout.is_grid)
 
 
 def single_scenarios() -> tuple[Scenario, ...]:
@@ -90,7 +96,7 @@ def scenario_by_name(name: str) -> Scenario:
 
 
 def junction_ids(layout: NetworkLayout) -> tuple[str, ...]:
-    columns, rows = _grid_size(layout)
+    columns, rows = layout.grid_size
     names = [chr(ord("A") + column) for column in range(columns)]
     return tuple(f"{name}{row}" for name in names for row in range(rows))
 
@@ -100,7 +106,7 @@ def build_network(layout: NetworkLayout, dest: Path) -> Path:
 
     load_sumo_tools()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    columns, rows = _grid_size(layout)
+    columns, rows = layout.grid_size
     command = [
         binary("netgenerate"),
         "--grid",
@@ -236,14 +242,6 @@ def write_routes(
     vehicles = departures(roads, demand, seed, insert_end_s)
     dest.write_text(render_routes(vehicles))
     return vehicles
-
-
-def _grid_size(layout: NetworkLayout) -> tuple[int, int]:
-    if layout is NetworkLayout.SINGLE:
-        return (1, 1)
-    if layout is NetworkLayout.GRID_2X2:
-        return (2, 2)
-    raise AssertionError(layout)
 
 
 def _sumolib():

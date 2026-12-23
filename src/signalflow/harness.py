@@ -54,8 +54,13 @@ def evaluate_controller(
     *,
     checkpoints: tuple[Path, ...] = (),
     deterministic: bool = True,
+    allow_transfer: bool = False,
 ) -> EvalRecord:
-    """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written."""
+    """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written.
+
+    ``allow_transfer`` lets a shared or neighbor checkpoint trained on another
+    grid layout remount onto ``scenario``. Independent policies refuse transfer.
+    """
 
     require_eval_seeds(seeds)
     learned = (
@@ -71,8 +76,8 @@ def evaluate_controller(
             ControllerName.PPO_SHARED,
             ControllerName.PPO_NEIGHBORS,
         )
-        if grid and scenario.layout is not NetworkLayout.GRID_2X2:
-            raise ValueError(f"{kind.value} is evaluated on the 2x2")
+        if grid and not scenario.layout.is_grid:
+            raise ValueError(f"{kind.value} is evaluated on a grid layout")
         if not grid and scenario.layout is not NetworkLayout.SINGLE:
             raise ValueError("PPO is evaluated on the single-intersection environment")
         if not checkpoints:
@@ -84,6 +89,7 @@ def evaluate_controller(
             work_dir,
             checkpoints,
             deterministic=deterministic,
+            allow_transfer=allow_transfer,
         )
     if kind not in BASELINE_CONTROLLERS:
         raise ValueError(f"{kind.value} is not a baseline")
@@ -153,15 +159,29 @@ def _evaluate_learned(
     checkpoints: tuple[Path, ...],
     *,
     deterministic: bool,
+    allow_transfer: bool = False,
 ) -> EvalRecord:
+    from signalflow.scenarios import junction_ids, scenario_by_name
+
     runs: list[TrainingRun] = []
     settings: list[dict[str, Any]] = []
+    transfer_from: str | None = None
     for checkpoint in checkpoints:
         sidecar = _read_sidecar(checkpoint)
-        if sidecar["scenario"] != scenario.name:
-            raise ValueError(
-                f"{checkpoint} was trained on {sidecar['scenario']}, not {scenario.name}"
-            )
+        trained_name = str(sidecar["scenario"])
+        transferring = trained_name != scenario.name
+        if transferring:
+            if not allow_transfer:
+                raise ValueError(f"{checkpoint} was trained on {trained_name}, not {scenario.name}")
+            if kind not in (ControllerName.PPO_SHARED, ControllerName.PPO_NEIGHBORS):
+                raise ValueError("zero-shot transfer needs a shared or neighbor policy")
+            trained = scenario_by_name(trained_name)
+            if not trained.layout.is_grid or not scenario.layout.is_grid:
+                raise ValueError("zero-shot transfer is between grid layouts")
+            if transfer_from is None:
+                transfer_from = trained.layout.value
+            elif transfer_from != trained.layout.value:
+                raise ValueError("all transfer checkpoints must share one source layout")
         interval = int(sidecar["decision_interval_s"])
         obs_dim = sidecar.get("observation_dim")
         expected_dim = GRID_OBS_DIM if kind is ControllerName.PPO_NEIGHBORS else OBS_DIM
@@ -192,6 +212,8 @@ def _evaluate_learned(
                 raise ValueError(
                     f"{checkpoint} network observes {model.obs_dim}, sidecar says {obs_dim}"
                 )
+            if transferring:
+                model = model.remount(junction_ids(scenario.layout))
         else:
             model = load_policy(checkpoint)
         scores: list[SeedScore] = []
@@ -230,27 +252,34 @@ def _evaluate_learned(
                 summary=_block(tuple(scores), _OVER_DEMAND),
             )
         )
-        settings.append(
-            {
-                "algorithm_seed": int(sidecar["algorithm_seed"]),
-                "checkpoint_sha256": digest,
-                "decision_interval_s": interval,
-                "deterministic_eval": deterministic,
-                "hyperparameters": sidecar["hyperparameters"],
-                "observation_dim": OBS_DIM,
-                "total_timesteps": int(sidecar["total_timesteps"]),
-                "demand_pool": list(sidecar["demand_pool"]),
-            }
-        )
-    config = _identity(
-        kind,
-        scenario,
-        seeds,
-        {"checkpoints": settings, "deterministic_eval": deterministic},
-    )
+        row = {
+            "algorithm_seed": int(sidecar["algorithm_seed"]),
+            "checkpoint_sha256": digest,
+            "decision_interval_s": interval,
+            "deterministic_eval": deterministic,
+            "hyperparameters": sidecar["hyperparameters"],
+            "observation_dim": int(obs_dim) if obs_dim is not None else OBS_DIM,
+            "total_timesteps": int(sidecar["total_timesteps"]),
+            "demand_pool": list(sidecar["demand_pool"]),
+            "trained_scenario": trained_name,
+        }
+        if transferring:
+            row["transfer"] = True
+            row["source_layout"] = transfer_from
+        settings.append(row)
+    controller_label = kind.value
+    if transfer_from is not None:
+        controller_label = f"{kind.value}_zeroshot_{transfer_from}"
+    identity_settings: dict[str, Any] = {
+        "checkpoints": settings,
+        "deterministic_eval": deterministic,
+    }
+    if transfer_from is not None:
+        identity_settings["transfer_from"] = transfer_from
+    config = _identity(kind, scenario, seeds, identity_settings)
     return EvalRecord(
         schema=SCHEMA,
-        controller=kind.value,
+        controller=controller_label,
         scenario=scenario.name,
         seeds=tuple(seed.value for seed in seeds),
         git_commit=git_commit(),
