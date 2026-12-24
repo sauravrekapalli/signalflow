@@ -148,4 +148,8 @@ The 3x3 plans are now tuned on training seeds 0, 1, and 2. Balanced is 11/11 wit
 
 That reverses the comparison. The best learned balanced policy is the transferred 2x2 neighbors policy at 10.299 s. The best on rush is the 3x3 neighbors policy at 15.065 s. No learned policy beats `fixed_tuned` on either scenario, on the mean or the p95. No policy was retrained.
 
-The 2x2 plan has the same gap. Its search picked the split at offset 0 and only then tried offsets, so it never scored a short cycle with a half-cycle offset. On training seeds 0, 1, and 2, 10/10 with offset 14 on both axes scores 7.660 s against 20.025 s for the frozen balanced plan. 10/14 with offset 16 scores 9.714 s against 12.830 s on rush. The frozen 2x2 plans and the 2x2 held-out table are unchanged. They need a retune before the 2x2 margins mean anything against fixed timing.
+The 2x2 plan has the same gap. Its search picked the split at offset 0 and only then tried offsets, so it never scored a short cycle with a half-cycle offset. On training seeds 0, 1, and 2, 10/10 with offset 14 on both axes scores 7.660 s against 20.025 s for the frozen balanced plan. 10/14 with offset 16 scores 9.714 s against 12.830 s on rush.
+
+## Improving the grid policy
+
+The 2x2 plans are retuned with the joint search. Balanced is 10/10 with offset 14 on both axes and scores 7.671 s on the held-out seeds (p95 18.166 s). Rush is 10/14 with offset 16 and scores 9.336 s (p95 20.008 s). The old plans scored 19.672 s and 12.631 s. The best learned 2x2 arms, 8.724 s and 10.673 s, no longer beat fixed timing. `results/heldout_grid_timeloss_norm.md` has the new row. The two older 2x2 tables keep the plans they were scored with.

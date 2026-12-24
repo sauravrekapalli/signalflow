@@ -1,14 +1,14 @@
 | Scenario | Controller | Mean delay (s) | std | 95% CI | Mean p95 (s) | std p95 | Mean throughput | std throughput | Spread across |
 | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
 | grid_2x2-balanced | fixed_time | 19.672 | 0.321 | 19.273 to 20.071 | 37.614 | 0.188 | 2114.000 | 51.730 | 5 demand seeds |
-| grid_2x2-balanced | fixed_tuned | 19.672 | 0.321 | 19.273 to 20.071 | 37.614 | 0.188 | 2114.000 | 51.730 | 5 demand seeds |
+| grid_2x2-balanced | fixed_tuned | 7.671 | 0.222 | 7.395 to 7.946 | 18.166 | 0.534 | 2114.000 | 51.730 | 5 demand seeds |
 | grid_2x2-balanced | max_pressure | 14.661 | 0.230 | 14.375 to 14.946 | 31.182 | 0.550 | 2114.000 | 51.730 | 5 demand seeds |
 | grid_2x2-balanced | random | 16.644 | 1.044 | 15.348 to 17.940 | 33.350 | 0.707 | 2114.000 | 51.730 | 5 demand seeds |
 | grid_2x2-balanced | ppo_independent | 8.724 | 0.170 | 8.513 to 8.936 | 19.008 | 0.360 | 2114.000 | 0.000 | 5 training seeds |
 | grid_2x2-balanced | ppo_shared | 9.477 | 0.104 | 9.348 to 9.606 | 22.090 | 0.596 | 2114.000 | 0.000 | 5 training seeds |
 | grid_2x2-balanced | ppo_neighbors | 8.762 | 0.140 | 8.587 to 8.936 | 19.181 | 0.277 | 2114.000 | 0.000 | 5 training seeds |
 | grid_2x2-rush_ew | fixed_time | 26.875 | 0.660 | 26.056 to 27.694 | 49.234 | 1.371 | 3170.200 | 53.378 | 5 demand seeds |
-| grid_2x2-rush_ew | fixed_tuned | 12.631 | 0.173 | 12.416 to 12.846 | 34.322 | 1.132 | 3170.200 | 53.378 | 5 demand seeds |
+| grid_2x2-rush_ew | fixed_tuned | 9.336 | 0.322 | 8.936 to 9.736 | 20.008 | 0.747 | 3170.200 | 53.378 | 5 demand seeds |
 | grid_2x2-rush_ew | max_pressure | 21.616 | 2.061 | 19.058 to 24.174 | 45.598 | 4.587 | 3170.200 | 53.378 | 5 demand seeds |
 | grid_2x2-rush_ew | random | 35.282 | 8.587 | 24.621 to 45.943 | 77.446 | 19.011 | 3170.200 | 53.378 | 5 demand seeds |
 | grid_2x2-rush_ew | ppo_independent | 10.781 | 0.130 | 10.619 to 10.943 | 36.450 | 1.833 | 3170.200 | 0.000 | 5 training seeds |
@@ -47,5 +47,3 @@
 | grid_2x2-rush_ew | ppo_neighbors | 2 | 10.837 | 0.260 | 10.514 to 11.160 | 37.490 | 3170.200 |
 | grid_2x2-rush_ew | ppo_neighbors | 3 | 10.415 | 0.167 | 10.208 to 10.623 | 32.430 | 3170.200 |
 | grid_2x2-rush_ew | ppo_neighbors | 4 | 10.736 | 0.274 | 10.395 to 11.076 | 36.154 | 3170.200 |
-wrote results/figures/timeloss_norm/learning-grid_2x2-balanced.png
-wrote results/figures/timeloss_norm/learning-grid_2x2-rush_ew.png

@@ -61,28 +61,28 @@ Balanced demand.
 | Controller | Mean timeLoss (s) | std | Mean p95 (s) |
 | --- | ---: | ---: | ---: |
 | fixed_time | 19.672 | 0.321 | 37.614 |
-| fixed_tuned | 19.672 | 0.321 | 37.614 |
+| fixed_tuned | 7.671 | 0.222 | 18.166 |
 | max_pressure | 14.661 | 0.230 | 31.182 |
 | random | 16.644 | 1.044 | 33.350 |
 | ppo_independent | 8.724 | 0.170 | 19.008 |
 | ppo_shared | 9.477 | 0.104 | 22.090 |
 | ppo_neighbors | 8.762 | 0.140 | 19.181 |
 
-Independent is 8.724 s. Neighbors is 8.762 s. Shared is 9.477 s. Max-pressure, the strongest baseline on this scenario, is 14.661 s. The tuned plan matches fixed time at 19.672 s.
+Independent is 8.724 s. Neighbors is 8.762 s. Shared is 9.477 s. The tuned plan is 7.671 s and beats all three. Max-pressure is 14.661 s.
 
 East-west rush.
 
 | Controller | Mean timeLoss (s) | std | Mean p95 (s) |
 | --- | ---: | ---: | ---: |
 | fixed_time | 26.875 | 0.660 | 49.234 |
-| fixed_tuned | 12.631 | 0.173 | 34.322 |
+| fixed_tuned | 9.336 | 0.322 | 20.008 |
 | max_pressure | 21.616 | 2.061 | 45.598 |
 | random | 35.282 | 8.587 | 77.446 |
 | ppo_independent | 10.781 | 0.130 | 36.450 |
 | ppo_shared | 10.704 | 0.089 | 36.813 |
 | ppo_neighbors | 10.673 | 0.156 | 35.714 |
 
-Neighbors is 10.673 s, shared is 10.704 s, and independent is 10.781 s. The tuned plan is 12.631 s. The three arms sit within a tenth of a second of each other. Their p95 values are 35.714 s, 36.813 s, and 36.450 s. The tuned plan's p95 is 34.322 s.
+Neighbors is 10.673 s, shared is 10.704 s, and independent is 10.781 s. The three arms sit within about a tenth of a second of each other. The tuned plan is 9.336 s and beats all three. Its p95 is 20.008 s, against 35.714 s, 36.813 s, and 36.450 s for neighbors, shared, and independent.
 
 ### 3x3 grid
 
@@ -120,7 +120,7 @@ The tuned fixed plan is the best controller on both scenarios, on the mean and o
 
 Training on the 3x3 did not clearly beat reusing the 2x2 policy. Neighbors is 10.767 s trained and 10.299 s transferred on balanced demand, and 15.065 s against 15.141 s on rush. The transferred policies had more steps and more seeds, so this is not an even comparison.
 
-The tuned plans use short greens with each junction half a cycle from its neighbors: 11 s and 11 s on balanced demand, 10 s north-south and 14 s east-west on rush. They were chosen on training seeds 0, 1, and 2. The 2x2 search never tried that shape. On the same training seeds a plan like it scores 7.660 s on the balanced 2x2, where the published tuned plan scores 20.025 s, and 9.714 s on the 2x2 rush, against 12.830 s. The 2x2 `fixed_tuned` rows above are therefore weaker than a tuned plan can be, and the 2x2 margin over it should not be read as a win over well-tuned fixed timing. That table has not been re-scored.
+The tuned grid plans use short greens with each junction half a cycle from its neighbors. The 3x3 plans are 11 s and 11 s on balanced demand, and 10 s north-south and 14 s east-west on rush. The 2x2 plans are 10 s and 10 s, and the same 10 s and 14 s. They were chosen on training seeds 0, 1, and 2. An earlier search picked the split before the offset and never tried that shape. It froze 2x2 plans that scored 19.672 s and 12.631 s on the held-out seeds, and the learned policies beat those.
 
 ## Figures
 
