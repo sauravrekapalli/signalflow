@@ -1,0 +1,4 @@
+wall_seconds=8032
+timesteps=102400
+seeds=0,1,2
+ratio_note=linux_smoke_3x3_over_2x2_approx_1.84_to_2.38
