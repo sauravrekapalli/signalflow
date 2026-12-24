@@ -43,7 +43,7 @@
   },
   "config_hash": "8533cce4b4f76eda",
   "controller": "fixed_time",
-  "git_commit": "bf1e3dd29a906ffc2ec9ec4427817df8b12e0cde",
+  "git_commit": "f1e87575a5e2f01ae21d1a0d56eff3740afd9251",
   "per_seed": [
     {
       "mean_time_loss_s": 53.67120505136986,

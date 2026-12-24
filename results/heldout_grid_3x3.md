@@ -1,7 +1,7 @@
 | Scenario | Controller | Mean delay (s) | std | 95% CI | Mean p95 (s) | std p95 | Mean throughput | std throughput | Spread across |
 | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
 | grid_3x3-balanced | fixed_time | 50.067 | 0.603 | 49.319 to 50.816 | 75.290 | 0.548 | 3186.800 | 73.411 | 5 demand seeds |
-| grid_3x3-balanced | fixed_tuned | 50.067 | 0.603 | 49.319 to 50.816 | 75.290 | 0.548 | 3186.800 | 73.411 | 5 demand seeds |
+| grid_3x3-balanced | fixed_tuned | 7.917 | 0.125 | 7.762 to 8.072 | 18.786 | 0.036 | 3186.800 | 73.411 | 5 demand seeds |
 | grid_3x3-balanced | max_pressure | 21.718 | 0.915 | 20.582 to 22.854 | 41.306 | 1.003 | 3186.800 | 73.411 | 5 demand seeds |
 | grid_3x3-balanced | random | 24.082 | 1.409 | 22.332 to 25.831 | 43.674 | 1.898 | 3186.800 | 73.411 | 5 demand seeds |
 | grid_3x3-balanced | ppo_independent | 10.965 | 0.576 | 9.534 to 12.396 | 24.439 | 1.770 | 3186.800 | 0.000 | 3 training seeds |
@@ -10,7 +10,7 @@
 | grid_3x3-balanced | ppo_shared_zeroshot_grid_2x2 | 10.892 | 0.287 | 10.535 to 11.249 | 24.719 | 0.770 | 3186.800 | 0.000 | 5 training seeds |
 | grid_3x3-balanced | ppo_neighbors_zeroshot_grid_2x2 | 10.299 | 0.309 | 9.915 to 10.684 | 22.471 | 1.101 | 3186.800 | 0.000 | 5 training seeds |
 | grid_3x3-rush_ew | fixed_time | 54.295 | 0.476 | 53.704 to 54.887 | 76.414 | 0.481 | 4783.000 | 74.709 | 5 demand seeds |
-| grid_3x3-rush_ew | fixed_tuned | 25.002 | 0.150 | 24.816 to 25.188 | 44.480 | 1.687 | 4783.000 | 74.709 | 5 demand seeds |
+| grid_3x3-rush_ew | fixed_tuned | 10.923 | 0.400 | 10.426 to 11.419 | 22.360 | 0.837 | 4783.000 | 74.709 | 5 demand seeds |
 | grid_3x3-rush_ew | max_pressure | 36.673 | 2.653 | 33.380 to 39.967 | 71.906 | 9.239 | 4783.000 | 74.709 | 5 demand seeds |
 | grid_3x3-rush_ew | random | 47.077 | 7.270 | 38.052 to 56.102 | 94.262 | 23.113 | 4783.000 | 74.709 | 5 demand seeds |
 | grid_3x3-rush_ew | ppo_independent | 15.438 | 0.208 | 14.921 to 15.954 | 51.182 | 1.378 | 4783.000 | 0.000 | 3 training seeds |
@@ -59,7 +59,3 @@
 | grid_3x3-rush_ew | ppo_neighbors_zeroshot_grid_2x2 | 2 | 15.132 | 0.359 | 14.686 to 15.577 | 48.138 | 4783.000 |
 | grid_3x3-rush_ew | ppo_neighbors_zeroshot_grid_2x2 | 3 | 14.994 | 0.408 | 14.487 to 15.500 | 46.246 | 4783.000 |
 | grid_3x3-rush_ew | ppo_neighbors_zeroshot_grid_2x2 | 4 | 15.331 | 0.326 | 14.927 to 15.736 | 50.614 | 4783.000 |
-wrote results/figures/m7_3x3/learning-grid_2x2-balanced.png
-wrote results/figures/m7_3x3/learning-grid_2x2-rush_ew.png
-wrote results/figures/m7_3x3/learning-grid_3x3-balanced.png
-wrote results/figures/m7_3x3/learning-grid_3x3-rush_ew.png

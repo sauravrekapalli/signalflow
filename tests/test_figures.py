@@ -83,6 +83,23 @@ def test_readme_quotes_the_held_out_means() -> None:
     assert "TODO" not in readme
 
 
+def test_readme_quotes_the_3x3_table() -> None:
+    script = _script()
+    readme = (_ROOT / "README.md").read_text()
+    section = readme.split("### 3x3 grid", 1)[1].split("## Figures", 1)[0]
+    rows = script.summary_rows((_ROOT / "results" / "heldout_grid_3x3.md").read_text())
+    for row in rows:
+        assert row["Mean delay (s)"] in section
+        assert row["Mean p95 (s)"] in section
+
+
+def test_the_3x3_table_becomes_a_png(tmp_path: Path) -> None:
+    dest = tmp_path / "grid-3x3.png"
+    table = _ROOT / "results" / "heldout_grid_3x3.md"
+    assert _script().grid_or_skip(table, dest, "3x3") is True
+    assert dest.stat().st_size > 1000
+
+
 def test_a_grid_table_becomes_a_png(tmp_path: Path) -> None:
     table = tmp_path / "heldout_grid_timeloss_norm.md"
     table.write_text(_grid_table())

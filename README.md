@@ -1,12 +1,12 @@
 # SignalFlow
 
-SignalFlow compares traffic-signal controllers in the SUMO simulator. The score is mean per-vehicle timeLoss from tripinfo. A single intersection has one agent. A 2x2 grid has four.
+SignalFlow compares traffic-signal controllers in the SUMO simulator. The score is mean per-vehicle timeLoss from tripinfo. A single intersection has one agent. A 2x2 grid has four. A 3x3 grid has nine.
 
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/), then run `./scripts/setup.sh` from the repository root. The lockfile installs SUMO 1.29.0 from the `eclipse-sumo` package. SignalFlow opens each episode with its own TraCI session.
 
-Held-out demand uses seeds 900000000 through 900000004. Single-intersection training uses algorithm seeds 0, 1, and 2. Grid training uses seeds 0 through 4. Tuned fixed-time plans were selected on the training seeds. The frozen plans are in `src/signalflow/tuned_plans.py`.
+Held-out demand uses seeds 900000000 through 900000004. Single-intersection training uses algorithm seeds 0, 1, and 2. 2x2 training uses seeds 0 through 4. 3x3 training uses seeds 0 through 2. Tuned fixed-time plans were selected on the training seeds. The frozen plans are in `src/signalflow/tuned_plans.py`.
 
 The published column is named Mean delay (s). That number is mean tripinfo timeLoss.
 
@@ -16,7 +16,7 @@ The agent chooses the next green every 5 seconds. Yellow runs for the legal inte
 
 Stable-Baselines3 PPO was trained first. `src/signalflow/ppo_scratch.py` implements the same update in PyTorch. Shared hyperparameters live in `src/signalflow/ppo_config.py`.
 
-On the grid, an agent's reward is the time loss on the lanes it owns during that decision. It owns its incoming approaches, the lanes inside its junction, and the exits that leave the network there. A lane between two junctions belongs to the downstream junction. The four rewards sum to the network time loss.
+On the grid, an agent's reward is the time loss on the lanes it owns during that decision. It owns its incoming approaches, the lanes inside its junction, and the exits that leave the network there. A lane between two junctions belongs to the downstream junction. The rewards sum to the network time loss.
 
 Grid training divides the reward by a running standard deviation of the discounted return. It does not subtract the mean. The scaled reward is clipped at 10. Held-out scores stay in seconds of tripinfo timeLoss. The single-intersection trainer leaves its reward in seconds.
 
@@ -84,6 +84,44 @@ East-west rush.
 
 Neighbors is 10.673 s, shared is 10.704 s, and independent is 10.781 s. The tuned plan is 12.631 s. The three arms sit within a tenth of a second of each other. Their p95 values are 35.714 s, 36.813 s, and 36.450 s. The tuned plan's p95 is 34.322 s.
 
+### 3x3 grid
+
+These rows are the summary table in `results/heldout_grid_3x3.md`. The three `ppo_` arms trained on the 3x3 for 102,400 steps on training seeds 0 through 2. The `zeroshot_grid_2x2` rows are the 2x2 policies above, 153,600 steps and five seeds, run on the 3x3 without retraining. Baseline std is across the five demand seeds. PPO std is across the training seeds.
+
+Balanced demand.
+
+| Controller | Mean timeLoss (s) | std | Mean p95 (s) |
+| --- | ---: | ---: | ---: |
+| fixed_time | 50.067 | 0.603 | 75.290 |
+| fixed_tuned | 7.917 | 0.125 | 18.786 |
+| max_pressure | 21.718 | 0.915 | 41.306 |
+| random | 24.082 | 1.409 | 43.674 |
+| ppo_independent | 10.965 | 0.576 | 24.439 |
+| ppo_shared | 11.182 | 0.186 | 25.705 |
+| ppo_neighbors | 10.767 | 0.400 | 24.383 |
+| ppo_shared_zeroshot_grid_2x2 | 10.892 | 0.287 | 24.719 |
+| ppo_neighbors_zeroshot_grid_2x2 | 10.299 | 0.309 | 22.471 |
+
+East-west rush.
+
+| Controller | Mean timeLoss (s) | std | Mean p95 (s) |
+| --- | ---: | ---: | ---: |
+| fixed_time | 54.295 | 0.476 | 76.414 |
+| fixed_tuned | 10.923 | 0.400 | 22.360 |
+| max_pressure | 36.673 | 2.653 | 71.906 |
+| random | 47.077 | 7.270 | 94.262 |
+| ppo_independent | 15.438 | 0.208 | 51.182 |
+| ppo_shared | 15.203 | 0.217 | 49.707 |
+| ppo_neighbors | 15.065 | 0.187 | 47.047 |
+| ppo_shared_zeroshot_grid_2x2 | 15.162 | 0.045 | 48.527 |
+| ppo_neighbors_zeroshot_grid_2x2 | 15.141 | 0.164 | 47.989 |
+
+The tuned fixed plan is the best controller on both scenarios, on the mean and on the p95. On balanced demand it is 7.917 s, and the best learned policy is 10.299 s. On rush it is 10.923 s against 15.065 s. Every learned policy beats fixed time, max-pressure, and random.
+
+Training on the 3x3 did not clearly beat reusing the 2x2 policy. Neighbors is 10.767 s trained and 10.299 s transferred on balanced demand, and 15.065 s against 15.141 s on rush. The transferred policies had more steps and more seeds, so this is not an even comparison.
+
+The tuned plans use short greens with each junction half a cycle from its neighbors: 11 s and 11 s on balanced demand, 10 s north-south and 14 s east-west on rush. They were chosen on training seeds 0, 1, and 2. The 2x2 search never tried that shape. On the same training seeds a plan like it scores 7.660 s on the balanced 2x2, where the published tuned plan scores 20.025 s, and 9.714 s on the 2x2 rush, against 12.830 s. The 2x2 `fixed_tuned` rows above are therefore weaker than a tuned plan can be, and the 2x2 margin over it should not be read as a win over well-tuned fixed timing. That table has not been re-scored.
+
 ## Figures
 
 `uv run python scripts/make_figures.py` reads the committed tables and writes PNGs under `docs/figures/`.
@@ -99,6 +137,10 @@ The vertical axis is mean lane waiting time during training, smoothed over 10 ep
 ![2x2 grid mean timeLoss](docs/figures/grid.png)
 
 The error bars are the std column in `results/heldout_grid_timeloss_norm.md`.
+
+![3x3 grid mean timeLoss](docs/figures/grid-3x3.png)
+
+The error bars are the std column in `results/heldout_grid_3x3.md`.
 
 ## What went wrong
 
@@ -118,7 +160,7 @@ uv run ruff format --check .
 uv run python scripts/make_figures.py
 ```
 
-`scripts/run_m4_mac.sh` trains scratch PPO on the single intersection and writes `results/heldout.md`. `scripts/run_m5_norm_mac.sh` trains the three grid arms with the return-std scale and writes `results/heldout_grid_timeloss_norm.md`. That run recorded `wall_seconds=2140` in `results/m5_norm.done`. GitHub Actions runs the tests and the linters. It does not run the Mac scripts.
+`scripts/run_m4_mac.sh` trains scratch PPO on the single intersection and writes `results/heldout.md`. `scripts/run_m5_norm_mac.sh` trains the three grid arms with the return-std scale and writes `results/heldout_grid_timeloss_norm.md`. That run recorded `wall_seconds=2140` in `results/m5_norm.done`. `scripts/run_m7_3x3_mac.sh` trains and scores the 3x3 arms and writes `results/heldout_grid_3x3.md`. It recorded `wall_seconds=8032` in `results/m7_3x3.done`. `uv run python -m signalflow.tune --scenario grid_3x3-balanced` repeats the 3x3 plan search. GitHub Actions runs the tests and the linters. It does not run the Mac scripts.
 
 The reasons for the environment and the update are in [DESIGN.md](DESIGN.md). The run log is in [PROGRESS.md](PROGRESS.md).
 

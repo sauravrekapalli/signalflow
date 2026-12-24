@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HELD_OUT = ROOT / "results" / "heldout.md"
 GRID_NORM = ROOT / "results" / "heldout_grid_timeloss_norm.md"
+GRID_3X3 = ROOT / "results" / "heldout_grid_3x3.md"
 CURVE_DIR = ROOT / "checkpoints" / "ppo_scratch" / "single-rush_ew"
 OUT = ROOT / "docs" / "figures"
 
@@ -32,6 +33,10 @@ _GRID = (
     ("ppo_independent", "independent"),
     ("ppo_shared", "shared"),
     ("ppo_neighbors", "neighbors"),
+)
+_TRANSFER = (
+    ("ppo_shared_zeroshot_grid_2x2", "shared, from 2x2"),
+    ("ppo_neighbors_zeroshot_grid_2x2", "neighbors, from 2x2"),
 )
 
 
@@ -127,18 +132,19 @@ def write_single_rush(rows: list[dict[str, str]], dest: Path) -> None:
     plt.close(figure)
 
 
-def write_grid(rows: list[dict[str, str]], dest: Path) -> None:
+def write_grid(rows: list[dict[str, str]], dest: Path, size: str = "2x2") -> None:
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    order = _GRID if size == "2x2" else (*_GRID, *_TRANSFER)
     figure, axes = plt.subplots(1, 2, figsize=(9.6, 4.4), sharey=True)
     for axis, scenario, title in (
-        (axes[0], "grid_2x2-balanced", "Balanced"),
-        (axes[1], "grid_2x2-rush_ew", "East-west rush"),
+        (axes[0], f"grid_{size}-balanced", "Balanced"),
+        (axes[1], f"grid_{size}-rush_ew", "East-west rush"),
     ):
-        picked = _pick(rows, scenario, _GRID)
+        picked = _pick(rows, scenario, order)
         _bars(
             axis,
             [item[0] for item in picked],
@@ -146,7 +152,7 @@ def write_grid(rows: list[dict[str, str]], dest: Path) -> None:
             [item[2] for item in picked],
             title,
         )
-    figure.suptitle("2x2 grid, mean time loss")
+    figure.suptitle(f"{size} grid, mean time loss")
     figure.tight_layout()
     dest.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(dest, dpi=120)
@@ -163,14 +169,14 @@ def write_curve(dest: Path) -> None:
     plot_scenario(paths, dest, "Scratch PPO, single intersection, east-west rush")
 
 
-def grid_or_skip(table: Path, dest: Path) -> bool:
+def grid_or_skip(table: Path, dest: Path, size: str = "2x2") -> bool:
     if not table.is_file():
         print(
             f"MISSING {table}. Skipped {dest}. No grid numbers were invented.",
             file=sys.stderr,
         )
         return False
-    write_grid(summary_rows(table.read_text()), dest)
+    write_grid(summary_rows(table.read_text()), dest, size)
     return True
 
 
@@ -181,6 +187,8 @@ def main() -> None:
     print(f"wrote {OUT / 'single-rush.png'}")
     if grid_or_skip(GRID_NORM, OUT / "grid.png"):
         print(f"wrote {OUT / 'grid.png'}")
+    if grid_or_skip(GRID_3X3, OUT / "grid-3x3.png", "3x3"):
+        print(f"wrote {OUT / 'grid-3x3.png'}")
     write_curve(OUT / "scratch-rush-curve.png")
     print(f"wrote {OUT / 'scratch-rush-curve.png'}")
 
