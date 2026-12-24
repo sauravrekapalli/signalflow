@@ -45,6 +45,10 @@ def half_cycle_candidates(demand: DemandName) -> tuple[FixedPlan, ...]:
         pairs = [(ns, ew) for ns in (10, 11, 12) for ew in (10, 11, 12)]
     elif demand is DemandName.RUSH_EW:
         pairs = [(ns, ew) for ns in (10, 11) for ew in (12, 13, 14, 15, 16, 18, 20)]
+    elif demand is DemandName.SHIFTING:
+        pairs = [(ns, ew) for ns in range(10, 21, 2) for ew in range(10, 21, 2)]
+        # Both rushes are equally heavy, so the odd values are only worth an even split.
+        pairs += [(green, green) for green in range(11, 21, 2)]
     else:
         raise AssertionError(demand)
     plans = []
@@ -221,9 +225,9 @@ def main(argv: list[str] | None = None) -> None:
     import os
     import tempfile
 
-    from signalflow.scenarios import official_scenarios
+    from signalflow.scenarios import official_scenarios, shifting_scenarios
 
-    specs = official_scenarios()
+    specs = official_scenarios() + shifting_scenarios()
     parser = argparse.ArgumentParser(description="Search fixed plans on the training seeds.")
     parser.add_argument("--scenario", choices=[spec.name for spec in specs])
     args = parser.parse_args(argv)

@@ -122,3 +122,18 @@ def test_train_seed_can_generate_demand() -> None:
     roads = (Corridor(Direction.EAST, "in", ("in", "out")),)
     vehicles = departures(roads, DemandName.BALANCED, TrainSeed(1), insert_end_s=10)
     assert all(vehicle.edges == ("in", "out") for vehicle in vehicles)
+
+
+def test_shifting_demand_changes_direction_during_the_hour(tmp_path: Path) -> None:
+    roads = corridors(build_network(NetworkLayout.GRID_2X2, tmp_path / "net.xml"))
+    drawn = departures(roads, DemandName.SHIFTING, _SEED, 3300)
+
+    def share_east_west(start_s: int, end_s: int) -> float:
+        window = [trip for trip in drawn if start_s <= trip.depart_s < end_s]
+        along = [trip for trip in window if trip.direction in (Direction.EAST, Direction.WEST)]
+        return len(along) / len(window)
+
+    assert share_east_west(0, 1100) == pytest.approx(5 / 6, abs=0.05)
+    assert share_east_west(1100, 2200) == pytest.approx(1 / 2, abs=0.07)
+    assert share_east_west(2200, 3300) == pytest.approx(1 / 6, abs=0.05)
+    assert len({trip.vehicle_id for trip in drawn}) == len(drawn)

@@ -14,7 +14,6 @@ from pathlib import Path
 from signalflow.domain import (
     ControllerName,
     DelayMetrics,
-    Direction,
     EpisodeResult,
     EvalSeed,
     IncompleteEpisode,
@@ -31,7 +30,7 @@ from signalflow.metrics import parse_tripinfo, summarize
 from signalflow.scenarios import (
     build_network,
     corridors,
-    probability,
+    rate_rows,
     road_lane_count,
     write_routes,
 )
@@ -181,10 +180,7 @@ def config_hash(scenario: Scenario, seed: EvalSeed) -> str:
         "horizon_s": scenario.horizon_s,
         "insert_end_s": scenario.insert_end_s,
         "layout": scenario.layout.value,
-        "rates": [
-            {"direction": direction.value, "probability": probability(scenario.demand, direction)}
-            for direction in Direction
-        ],
+        "rates": rate_rows(scenario),
         "seed": seed.value,
         "sumo": sumo_version(),
     }

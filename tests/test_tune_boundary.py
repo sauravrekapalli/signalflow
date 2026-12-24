@@ -53,7 +53,7 @@ def test_the_frozen_plans_are_the_search_winners() -> None:
 
 
 @pytest.mark.parametrize("layout", [NetworkLayout.GRID_2X2, NetworkLayout.GRID_3X3])
-@pytest.mark.parametrize("demand", list(DemandName))
+@pytest.mark.parametrize("demand", [DemandName.BALANCED, DemandName.RUSH_EW, DemandName.SHIFTING])
 def test_the_grid_search_can_reach_its_frozen_plan(
     layout: NetworkLayout, demand: DemandName
 ) -> None:

@@ -15,6 +15,7 @@ from signalflow.controllers import (
     MaxPressureController,
     RandomController,
     SignalController,
+    SwitchingPlanController,
 )
 from signalflow.domain import (
     ControllerName,
@@ -26,7 +27,7 @@ from signalflow.domain import (
 from signalflow.metrics import summarize
 from signalflow.runner import run_episode
 from signalflow.scoring import aggregate
-from signalflow.tuned_plans import tuned_plan
+from signalflow.tuned_plans import switching_plans, tuned_plan
 
 # Five held-out seeds. The published table and the test both use this tuple.
 HELDOUT_SEEDS = tuple(EvalSeed(900_000_000 + index) for index in range(5))
@@ -46,6 +47,8 @@ def make_controller(
 ) -> SignalController:
     if kind is ControllerName.FIXED_TUNED:
         return FixedPlanController(tuned_plan(scenario))
+    if kind is ControllerName.FIXED_SWITCHING:
+        return SwitchingPlanController(switching_plans(scenario))
     if kind is ControllerName.MAX_PRESSURE:
         return MaxPressureController()
     if kind is ControllerName.RANDOM:

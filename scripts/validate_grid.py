@@ -25,12 +25,12 @@ def _score(job: tuple[str, str, int]) -> tuple[str, float, float]:
     spec = scenario_by_name(name)
     with tempfile.TemporaryDirectory(prefix="signalflow-validate-") as directory:
         work = Path(directory) / "run"
-        if source == ControllerName.FIXED_TUNED.value:
+        if source.startswith("fixed_"):
             from signalflow.control import run_controlled
             from signalflow.evaluate import make_controller
 
             demand = TrainSeed(seed)
-            controller = make_controller(ControllerName.FIXED_TUNED, spec, demand)
+            controller = make_controller(ControllerName(source), spec, demand)
             trips = run_controlled(spec, demand, work, controller)
         else:
             from signalflow.ppo_grid import GridPolicy, run_grid_episode
@@ -56,7 +56,7 @@ def main() -> None:
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
-        "sources", nargs="+", help="Checkpoint directories, .pt files, or fixed_tuned."
+        "sources", nargs="+", help="Checkpoint directories, .pt files, or a fixed_ plan."
     )
     args = parser.parse_args()
     groups: dict[str, list[str]] = {}

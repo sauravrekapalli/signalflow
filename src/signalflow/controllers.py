@@ -111,6 +111,36 @@ class FixedPlanController:
         )
 
 
+class SwitchingPlanController:
+    """Play one fixed plan per stretch of the hour, switched by the clock.
+
+    This controller is told when demand changes. ``advance`` still inserts
+    yellow and min green, so a switch cannot show an illegal light.
+    """
+
+    name = ControllerName.FIXED_SWITCHING
+    reads_pressure = False
+
+    def __init__(self, plans: tuple[tuple[int, FixedPlan], ...]) -> None:
+        starts = [start_s for start_s, _plan in plans]
+        if not starts or starts[0] != 0 or starts != sorted(set(starts)):
+            raise ValueError("plans must start at 0 and be in increasing time order")
+        self._plans = tuple((start_s, FixedPlanController(plan)) for start_s, plan in plans)
+
+    def initial_state(self, tls_id: str) -> SignalState:
+        return self._plans[0][1].initial_state(tls_id)
+
+    def request(
+        self,
+        time_s: int,
+        tls_id: str,
+        state: SignalState,
+        pressure: Mapping[GreenPhase, int],
+    ) -> GreenPhase:
+        active = [plan for start_s, plan in self._plans if start_s <= time_s][-1]
+        return active.request(time_s, tls_id, state, pressure)
+
+
 class MaxPressureController:
     """Serve the green with strictly higher pressure. Ties keep the current green.
 

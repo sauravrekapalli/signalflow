@@ -9,6 +9,7 @@ The seed check runs before a directory is created and before SUMO starts.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,6 @@ from signalflow.domain import (
     MIN_GREEN_S,
     YELLOW_S,
     ControllerName,
-    Direction,
     EvalSeed,
     NetworkLayout,
     Scenario,
@@ -38,9 +38,9 @@ from signalflow.records import (
     write_record,
 )
 from signalflow.runner import git_commit, sumo_version
-from signalflow.scenarios import GREEN_S, probability
+from signalflow.scenarios import GREEN_S, rate_rows
 from signalflow.scoring import aggregate, spread
-from signalflow.tuned_plans import tuned_plan
+from signalflow.tuned_plans import switching_plans, tuned_plan
 
 _OVER_DEMAND = "demand_seeds"
 _OVER_TRAINING = "training_seeds"
@@ -93,7 +93,7 @@ def evaluate_controller(
             allow_transfer=allow_transfer,
             label=label,
         )
-    if kind not in BASELINE_CONTROLLERS:
+    if kind not in (*BASELINE_CONTROLLERS, ControllerName.FIXED_SWITCHING):
         raise ValueError(f"{kind.value} is not a baseline")
     scores = tuple(
         score_episode(kind, scenario, seed, work_dir / str(seed.value)) for seed in seeds
@@ -334,13 +334,7 @@ def _identity(
             "horizon_s": scenario.horizon_s,
             "insert_end_s": scenario.insert_end_s,
             "layout": scenario.layout.value,
-            "rates": [
-                {
-                    "direction": direction.value,
-                    "probability": probability(scenario.demand, direction),
-                }
-                for direction in Direction
-            ],
+            "rates": rate_rows(scenario),
         },
         "seeds": [seed.value for seed in seeds],
         "settings": settings,
@@ -352,14 +346,11 @@ def _baseline_settings(kind: ControllerName, scenario: Scenario) -> dict[str, An
     if kind is ControllerName.FIXED_TIME:
         return {"program": "static", "green_s": GREEN_S, "yellow_s": YELLOW_S, "offset_s": 0}
     if kind is ControllerName.FIXED_TUNED:
-        plan = tuned_plan(scenario)
-        return {
-            "ns_green_s": plan.ns_green_s,
-            "ew_green_s": plan.ew_green_s,
-            "ew_offset_s": plan.ew_offset_s,
-            "ns_offset_s": plan.ns_offset_s,
-            "yellow_s": YELLOW_S,
-        }
+        return {**asdict(tuned_plan(scenario)), "yellow_s": YELLOW_S}
+    if kind is ControllerName.FIXED_SWITCHING:
+        plans = switching_plans(scenario)
+        rows = [{"start_s": start_s, **asdict(plan)} for start_s, plan in plans]
+        return {"plans": rows, "yellow_s": YELLOW_S}
     if kind is ControllerName.MAX_PRESSURE:
         return {
             "rule": "through_halting_difference",

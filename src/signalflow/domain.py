@@ -49,6 +49,9 @@ class NetworkLayout(Enum):
 class DemandName(Enum):
     BALANCED = "balanced"
     RUSH_EW = "rush_ew"
+    RUSH_NS = "rush_ns"
+    # East-west rush, then balanced, then north-south rush, a third of the hour each.
+    SHIFTING = "shifting"
 
 
 class Direction(Enum):
@@ -63,6 +66,7 @@ class Direction(Enum):
 class ControllerName(Enum):
     FIXED_TIME = "fixed_time"
     FIXED_TUNED = "fixed_tuned"
+    FIXED_SWITCHING = "fixed_switching"
     MAX_PRESSURE = "max_pressure"
     RANDOM = "random"
     PPO = "ppo"

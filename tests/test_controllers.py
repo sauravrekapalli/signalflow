@@ -1,17 +1,21 @@
 from pathlib import Path
 
+import pytest
+
 from signalflow.control import signal_trace
 from signalflow.controllers import (
     FixedPlan,
     FixedPlanController,
     MaxPressureController,
     RandomController,
+    SwitchingPlanController,
     choose_phase,
 )
-from signalflow.domain import GreenPhase, NetworkLayout, TrainSeed
+from signalflow.domain import DemandName, GreenPhase, NetworkLayout, TrainSeed
 from signalflow.junctions import approach_lanes, through_movements
-from signalflow.scenarios import build_network
+from signalflow.scenarios import build_network, scenario
 from signalflow.signals import schedule
+from signalflow.tuned_plans import switching_plans
 
 _NS = GreenPhase.NS
 _EW = GreenPhase.EW
@@ -100,3 +104,19 @@ def test_max_pressure_starts_on_north_south() -> None:
     controller = MaxPressureController()
     assert controller.initial_state("A0").phase is _NS
     assert controller.name.value == "max_pressure"
+
+
+def test_switching_plans_follow_the_clock_and_turn_with_the_rush() -> None:
+    plans = switching_plans(scenario(NetworkLayout.GRID_2X2, DemandName.SHIFTING))
+    assert [start_s for start_s, _plan in plans] == [0, 1100, 2200]
+    first, middle, last = (plan for _start_s, plan in plans)
+    assert (last.ns_green_s, last.ew_green_s) == (first.ew_green_s, first.ns_green_s)
+
+    controller = SwitchingPlanController(plans)
+    state = controller.initial_state("A0")
+    assert state == FixedPlanController(first).initial_state("A0")
+    for time_s, plan in ((1099, first), (1100, middle), (2200, last)):
+        expected = FixedPlanController(plan).request(time_s, "B1", state, {})
+        assert controller.request(time_s, "B1", state, {}) == expected
+    with pytest.raises(ValueError):
+        SwitchingPlanController(plans[1:])

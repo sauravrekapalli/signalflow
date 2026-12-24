@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import subprocess
 from pathlib import Path
+from typing import Any
 from xml.sax.saxutils import escape
 
 from signalflow.domain import (
@@ -51,7 +52,43 @@ def probability(demand: DemandName, direction: Direction) -> float:
         if direction in (Direction.EAST, Direction.WEST):
             return RUSH_EW_PROBABILITY
         return RUSH_NS_PROBABILITY
+    if demand is DemandName.RUSH_NS:
+        if direction in (Direction.NORTH, Direction.SOUTH):
+            return RUSH_EW_PROBABILITY
+        return RUSH_NS_PROBABILITY
     raise AssertionError(demand)
+
+
+def demand_periods(
+    demand: DemandName, insert_end_s: int
+) -> tuple[tuple[int, int, DemandName], ...]:
+    """``(start, end, demand)`` for each stretch of constant rates."""
+
+    if demand is not DemandName.SHIFTING:
+        return ((0, insert_end_s, demand),)
+    first, second = insert_end_s // 3, 2 * insert_end_s // 3
+    return (
+        (0, first, DemandName.RUSH_EW),
+        (first, second, DemandName.BALANCED),
+        (second, insert_end_s, DemandName.RUSH_NS),
+    )
+
+
+def rate_rows(scenario: Scenario) -> list[dict[str, Any]]:
+    """Arrival rates for the experiment hash. A period is named only when there are several."""
+
+    periods = demand_periods(scenario.demand, scenario.insert_end_s)
+    rows = []
+    for start_s, end_s, demand in periods:
+        for direction in Direction:
+            row: dict[str, Any] = {
+                "direction": direction.value,
+                "probability": probability(demand, direction),
+            }
+            if len(periods) > 1:
+                row |= {"start_s": start_s, "end_s": end_s}
+            rows.append(row)
+    return rows
 
 
 def scenario(
@@ -87,11 +124,19 @@ def single_scenarios() -> tuple[Scenario, ...]:
     return tuple(spec for spec in official_scenarios() if spec.layout is NetworkLayout.SINGLE)
 
 
+def shifting_scenarios() -> tuple[Scenario, ...]:
+    """Grids whose demand changes during the hour. Kept apart from the official table."""
+
+    layouts = (NetworkLayout.GRID_2X2, NetworkLayout.GRID_3X3)
+    return tuple(scenario(layout, DemandName.SHIFTING) for layout in layouts)
+
+
 def scenario_by_name(name: str) -> Scenario:
-    for spec in official_scenarios():
+    specs = official_scenarios() + shifting_scenarios()
+    for spec in specs:
         if spec.name == name:
             return spec
-    known = ", ".join(spec.name for spec in official_scenarios())
+    known = ", ".join(spec.name for spec in specs)
     raise ValueError(f"unknown scenario {name!r}; expected one of {known}")
 
 
@@ -197,9 +242,10 @@ def departures(
     rng = random.Random(seed.value)
     drawn: list[tuple[int, Corridor]] = []
     for road in sorted(roads, key=lambda item: (item.direction.value, item.entry_edge)):
-        chance = probability(demand, road.direction)
-        for second in bernoulli_seconds(chance, 0, insert_end_s, rng):
-            drawn.append((second, road))
+        for start_s, end_s, period in demand_periods(demand, insert_end_s):
+            chance = probability(period, road.direction)
+            for second in bernoulli_seconds(chance, start_s, end_s, rng):
+                drawn.append((second, road))
     drawn.sort(key=lambda item: (item[0], item[1].entry_edge))
     per_edge: dict[str, int] = {}
     vehicles: list[Departure] = []

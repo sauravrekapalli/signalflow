@@ -131,6 +131,7 @@ def evaluate(argv: list[str] | None = None) -> None:
             ControllerName.FIXED_TUNED,
             ControllerName.MAX_PRESSURE,
             ControllerName.RANDOM,
+            *((ControllerName.FIXED_SWITCHING,) if spec.demand is DemandName.SHIFTING else ()),
         )
         if args.baselines
         else (ControllerName(args.controller),)
