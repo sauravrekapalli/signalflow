@@ -4,7 +4,7 @@
 test run does not search, and that command has no held-out seed to pass.
 The objective is the mean of the per-seed mean ``timeLoss``. A plan that
 leaves a vehicle unfinished scores as infinity. Ties would prefer a more
-even split, then a smaller absolute offset. These four plans won.
+even split, then a smaller absolute offset.
 
 Train means, seconds, seeds 0, 1, 2:
 
@@ -17,6 +17,13 @@ Train means, seconds, seeds 0, 1, 2:
 - grid rush, 10/30 with north-south offset 17: 12.830 (12.934, 12.745, 12.811).
   The same split at offset 0 scored 16.940. The 30/30 program scored 27.377.
   East-west offset 0 beat a 13 s or 14 s shift. Offset 17 beat 16 and 18.
+- 3x3 balanced, 11/11 with offset 15 on both axes: 7.864 (7.826, 7.969, 7.795).
+  The 30/30 program scored 50.162.
+- 3x3 rush, 10/14 with offset 16 on both axes: 11.043 (11.042, 11.191, 10.896).
+  The 2x2 winner, 10/30 with north-south offset 17, scored 25.217.
+
+The 3x3 search scored splits and offsets together. The 2x2 search scored splits
+at offset 0 first, so it never tried a short cycle with a half-cycle offset.
 """
 
 from __future__ import annotations
@@ -29,9 +36,10 @@ TUNED: dict[tuple[NetworkLayout, DemandName], FixedPlan] = {
     (NetworkLayout.SINGLE, DemandName.RUSH_EW): FixedPlan(10, 22),
     (NetworkLayout.GRID_2X2, DemandName.BALANCED): FixedPlan(30, 30),
     (NetworkLayout.GRID_2X2, DemandName.RUSH_EW): FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17),
-    # Provisional: same splits as the 2x2 winners until a dedicated 3x3 tune.
-    (NetworkLayout.GRID_3X3, DemandName.BALANCED): FixedPlan(30, 30),
-    (NetworkLayout.GRID_3X3, DemandName.RUSH_EW): FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17),
+    (NetworkLayout.GRID_3X3, DemandName.BALANCED): FixedPlan(
+        11, 11, ew_offset_s=15, ns_offset_s=15
+    ),
+    (NetworkLayout.GRID_3X3, DemandName.RUSH_EW): FixedPlan(10, 14, ew_offset_s=16, ns_offset_s=16),
 }
 
 

@@ -7,7 +7,7 @@ from signalflow.domain import ControllerName, DemandName, EvalSeed, NetworkLayou
 from signalflow.evaluate import score_episode
 from signalflow.observe import delay_reward
 from signalflow.scenarios import scenario
-from signalflow.tune import TRAIN_TUNE_SEEDS, select_plan, train_mean_delay
+from signalflow.tune import TRAIN_TUNE_SEEDS, half_cycle_candidates, select_plan, train_mean_delay
 from signalflow.tuned_plans import tuned_plan
 
 
@@ -46,6 +46,18 @@ def test_the_frozen_plans_are_the_search_winners() -> None:
     assert tuned_plan(rush) == FixedPlan(10, 22)
     assert tuned_plan(grid) == FixedPlan(30, 30)
     assert tuned_plan(grid_rush) == FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17)
+    big = scenario(NetworkLayout.GRID_3X3, DemandName.BALANCED)
+    big_rush = scenario(NetworkLayout.GRID_3X3, DemandName.RUSH_EW)
+    assert tuned_plan(big) == FixedPlan(11, 11, ew_offset_s=15, ns_offset_s=15)
+    assert tuned_plan(big_rush) == FixedPlan(10, 14, ew_offset_s=16, ns_offset_s=16)
+
+
+@pytest.mark.parametrize("demand", list(DemandName))
+def test_the_3x3_search_can_reach_its_frozen_plan(demand: DemandName) -> None:
+    candidates = half_cycle_candidates(demand)
+    assert tuned_plan(scenario(NetworkLayout.GRID_3X3, demand)) in candidates
+    for plan in candidates:
+        assert plan.ew_offset_s == plan.ns_offset_s == plan.cycle_s // 2
 
 
 def test_delay_reward_is_the_drop_in_waiting_time() -> None:
