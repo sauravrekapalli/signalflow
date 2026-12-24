@@ -1,0 +1,11 @@
+Cloud 2 s family, 2x2, validation seeds 100-109, code at 09a11e1. One value per training seed 0-4.
+balanced cloud_2s_base                mean=8.226 std=0.119 p95=18.9 seeds: 8.432 8.124 8.173 8.193 8.207
+balanced cloud_2s_skip                mean=8.000 std=0.106 p95=18.9 seeds: 8.014 7.938 7.854 8.115 8.080 | gain vs base +0.226 (sd 0.140, better 5/5)
+balanced cloud_2s_skip_reward         mean=8.065 std=0.050 p95=19.0 seeds: 8.039 8.113 8.097 8.085 7.989 | gain vs base +0.161 (sd 0.150, better 5/5) | vs skip -0.064 (sd 0.140, better 2/5)
+balanced cloud_2s_skip_critic         mean=8.030 std=0.066 p95=18.8 seeds: 8.102 7.971 8.092 8.022 7.962 | gain vs base +0.196 (sd 0.095, better 5/5) | vs skip -0.030 (sd 0.145, better 2/5)
+balanced cloud_2s_skip_reward_critic  mean=8.053 std=0.102 p95=18.8 seeds: 8.227 7.962 8.008 8.046 8.023 | gain vs base +0.173 (sd 0.022, better 5/5) | vs skip -0.053 (sd 0.126, better 2/5)
+rush_ew  cloud_2s_base                mean=10.866 std=0.359 p95=41.4 seeds: 10.659 10.903 10.502 11.446 10.822
+rush_ew  cloud_2s_skip                mean=10.250 std=0.144 p95=34.4 seeds: 10.159 10.148 10.292 10.486 10.166 | gain vs base +0.616 (sd 0.282, better 5/5)
+rush_ew  cloud_2s_skip_reward         mean=10.247 std=0.139 p95=31.9 seeds: 10.210 10.232 10.377 10.041 10.377 | gain vs base +0.619 (sd 0.481, better 5/5) | vs skip +0.003 (sd 0.255, better 1/5)
+rush_ew  cloud_2s_skip_critic         mean=10.202 std=0.103 p95=33.4 seeds: 10.133 10.134 10.381 10.184 10.178 | gain vs base +0.664 (sd 0.413, better 5/5) | vs skip +0.048 (sd 0.149, better 3/5)
+rush_ew  cloud_2s_skip_reward_critic  mean=10.365 std=0.055 p95=31.9 seeds: 10.399 10.402 10.319 10.413 10.292 | gain vs base +0.501 (sd 0.333, better 5/5) | vs skip -0.115 (sd 0.140, better 1/5)
