@@ -21,6 +21,8 @@ from signalflow.ppo_grid import (
     agent_block,
     agent_columns,
     bootstrap_targets,
+    grid_view,
+    share_rewards,
     train_grid,
 )
 from signalflow.ppo_scratch import _update, generalized_advantage
@@ -288,3 +290,29 @@ def test_discount_keeps_its_horizon_in_seconds() -> None:
     gamma, gae_lambda = discount_for_interval(2)
     assert gamma ** (10 / 2) == pytest.approx(0.99 ** (10 / 5))
     assert gae_lambda ** (10 / 2) == pytest.approx(0.95 ** (10 / 5))
+
+
+def test_shared_rewards_add_the_weighted_neighbors() -> None:
+    rewards = {"A0": -1.0, "A1": -2.0, "B0": -4.0}
+    neighbors = {"A0": ("A1", "B0"), "A1": ("A0",), "B0": ("A0",)}
+    assert share_rewards(rewards, neighbors, 0.5) == {"A0": -4.0, "A1": -2.5, "B0": -4.5}
+    assert share_rewards(rewards, neighbors, 0.0) == rewards
+
+
+def test_grid_critic_sees_the_whole_grid_and_the_policy_does_not(tmp_path: Path) -> None:
+    policy = _make_policy(_AGENTS, True, False, (8,), 0, grid_critic=True)
+    obs = np.random.default_rng(0).random((1, 4, OBS_DIM), dtype=np.float32)
+    changed = obs.copy()
+    changed[0, 3] += 1.0
+    assert grid_view(obs).shape == (1, 4, policy.critic_dim)
+    _actions, _log_probs, values = policy.act(grid_view(obs), True)
+    _actions, _log_probs, moved = policy.act(grid_view(changed), True)
+    assert values[0, 0] != moved[0, 0]
+    net = policy.modules()[0]
+    rows = [torch.as_tensor(grid_view(item)[0, 0]) for item in (obs, changed)]
+    assert torch.equal(net.actor(rows[0][:OBS_DIM]), net.forward(rows[1])[0])
+    # A saved policy acts on the local vector alone, on this grid or a larger one.
+    policy.save(tmp_path / "seed-0.pt")
+    loaded = GridPolicy.load(tmp_path / "seed-0.pt")
+    moved_to = loaded.remount(junction_ids(NetworkLayout.GRID_3X3))
+    assert moved_to.action("C2", obs[0, 0]) == policy.action("A0", obs[0, 0])

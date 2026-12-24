@@ -163,6 +163,15 @@ class GridEnv(gym.Env):
         self._waiting_trace = {agent: [] for agent in self.agents}
         return self._observations(), self._info()
 
+    @property
+    def neighbor_ids(self) -> dict[str, tuple[str, ...]]:
+        """The junctions one street away from each agent."""
+
+        return {
+            agent: tuple(other for other in self._neighbor_of[agent].values() if other is not None)
+            for agent in self.agents
+        }
+
     def step(
         self, actions: dict[str, object]
     ) -> tuple[

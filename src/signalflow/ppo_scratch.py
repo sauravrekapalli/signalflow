@@ -158,26 +158,47 @@ class ActorCritic(nn.Module):
     ``hidden`` is the width of each network, not a shared trunk. The policy
     head is initialized with gain 0.01 and the value head with gain 1, which
     is the Stable-Baselines3 orthogonal scheme. Hidden layers use gain √2.
+
+    ``critic_dim`` widens the value network's input for training. A row then
+    holds the policy's ``obs_dim`` features first and the extra ones after.
+    Choosing an action never reads the extra features.
     """
 
-    def __init__(self, obs_dim: int, n_actions: int, hidden: tuple[int, ...]) -> None:
+    def __init__(
+        self,
+        obs_dim: int,
+        n_actions: int,
+        hidden: tuple[int, ...],
+        critic_dim: int | None = None,
+    ) -> None:
         super().__init__()
         if obs_dim < 1 or n_actions < 2:
             raise ValueError("obs_dim must be positive and n_actions at least 2")
         if len(hidden) == 0 or any(width < 1 for width in hidden):
             raise ValueError("hidden widths must be positive")
+        if critic_dim is not None and critic_dim < obs_dim:
+            raise ValueError("critic_dim must cover the policy observation")
         self.obs_dim = obs_dim
+        self.critic_dim = obs_dim if critic_dim is None else critic_dim
         self.n_actions = n_actions
         self.hidden = hidden
         self.actor, actor_dim = _mlp(obs_dim, hidden)
-        self.critic, critic_dim = _mlp(obs_dim, hidden)
+        self.critic, critic_width = _mlp(self.critic_dim, hidden)
         self.policy_head = nn.Linear(actor_dim, n_actions)
-        self.value_head = nn.Linear(critic_dim, 1)
+        self.value_head = nn.Linear(critic_width, 1)
         _init_linear(self.policy_head, gain=0.01)
         _init_linear(self.value_head, gain=1.0)
 
     def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        return self.actor(obs), self.critic(obs)
+        return self.actor(obs[..., : self.obs_dim]), self.critic(obs)
+
+    def choose(self, obs: torch.Tensor, deterministic: bool) -> torch.Tensor:
+        """The action alone, from the policy's own features."""
+
+        logits = self.policy_head(self.actor(obs[..., : self.obs_dim]))
+        if deterministic:
+            return torch.argmax(logits, dim=-1)
+        return Categorical(logits=logits).sample()
 
     def act(
         self, obs: torch.Tensor, deterministic: bool

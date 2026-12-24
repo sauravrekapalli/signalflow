@@ -26,9 +26,12 @@ def _score(job: tuple[str, str, int]) -> tuple[str, float, float]:
     with tempfile.TemporaryDirectory(prefix="signalflow-validate-") as directory:
         work = Path(directory) / "run"
         if source == ControllerName.FIXED_TUNED.value:
-            from signalflow.controllers import run_controlled_episode
+            from signalflow.control import run_controlled
+            from signalflow.evaluate import make_controller
 
-            trips = run_controlled_episode(ControllerName.FIXED_TUNED, spec, TrainSeed(seed), work)
+            demand = TrainSeed(seed)
+            controller = make_controller(ControllerName.FIXED_TUNED, spec, demand)
+            trips = run_controlled(spec, demand, work, controller)
         else:
             from signalflow.ppo_grid import GridPolicy, run_grid_episode
             from signalflow.scenarios import junction_ids

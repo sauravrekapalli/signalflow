@@ -198,6 +198,8 @@ def train(argv: list[str] | None = None) -> None:
     parser.add_argument("--decision-interval", type=int, default=DECISION_INTERVAL_S)
     parser.add_argument("--neighbor-phase", action="store_true")
     parser.add_argument("--skip-forced", action="store_true")
+    parser.add_argument("--neighbor-reward", type=float, default=0.0)
+    parser.add_argument("--grid-critic", action="store_true")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
@@ -207,7 +209,11 @@ def train(argv: list[str] | None = None) -> None:
     if not grid_algorithm and spec.layout is not NetworkLayout.SINGLE:
         parser.error("PPO trains on a single-intersection scenario")
     if not grid_algorithm and (
-        args.neighbor_phase or args.skip_forced or args.decision_interval != DECISION_INTERVAL_S
+        args.neighbor_phase
+        or args.skip_forced
+        or args.neighbor_reward
+        or args.grid_critic
+        or args.decision_interval != DECISION_INTERVAL_S
     ):
         parser.error("the trainer variants apply to the grid arms only")
     if args.neighbor_phase and args.algorithm != "neighbors":
@@ -249,6 +255,12 @@ def train(argv: list[str] | None = None) -> None:
         from signalflow.ppo_grid import GridOptions, train_grid
 
         gamma, gae_lambda = discount_for_interval(args.decision_interval)
+        options = GridOptions(
+            neighbor_phase=args.neighbor_phase,
+            skip_forced=args.skip_forced,
+            neighbor_reward=args.neighbor_reward,
+            grid_critic=args.grid_critic,
+        )
         kind = {
             "independent": ControllerName.PPO_INDEPENDENT,
             "shared": ControllerName.PPO_SHARED,
@@ -267,7 +279,7 @@ def train(argv: list[str] | None = None) -> None:
             gamma=gamma,
             gae_lambda=gae_lambda,
             decision_interval_s=args.decision_interval,
-            options=GridOptions(neighbor_phase=args.neighbor_phase, skip_forced=args.skip_forced),
+            options=options,
         )
     else:
         default_root = Path("checkpoints/ppo")

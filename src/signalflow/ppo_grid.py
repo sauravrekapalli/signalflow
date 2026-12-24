@@ -33,7 +33,7 @@ import torch
 
 from signalflow.domain import ControllerName, Scenario, TrainSeed
 from signalflow.grid_env import GridEnv
-from signalflow.observe import can_switch, grid_obs_dim
+from signalflow.observe import OBS_DIM, can_switch, grid_obs_dim
 from signalflow.ppo_config import (
     BATCH_SIZE,
     CLIP_RANGE,
@@ -78,11 +78,15 @@ class GridOptions:
 
     ``neighbor_phase`` adds each neighbor's light to the neighbor observation.
     ``skip_forced`` leaves decisions that cannot change the light out of the
-    policy loss.
+    policy loss. ``neighbor_reward`` adds that fraction of each neighbor's reward
+    to an agent's own. ``grid_critic`` shows the value network every junction
+    while training. The policy still sees only its own observation.
     """
 
     neighbor_phase: bool = False
     skip_forced: bool = False
+    neighbor_reward: float = 0.0
+    grid_critic: bool = False
 
 
 def grid_algorithm_seeds() -> tuple[TrainSeed, ...]:
@@ -200,6 +204,30 @@ def agent_block(columns: np.ndarray, agent_index: int, n_agents: int) -> np.ndar
     return columns[:, start : start + width]
 
 
+def share_rewards(
+    rewards: dict[str, float], neighbor_ids: dict[str, tuple[str, ...]], weight: float
+) -> dict[str, float]:
+    """Each agent's reward plus ``weight`` times the sum of its neighbors' rewards."""
+
+    return {
+        agent: own + weight * sum(rewards[other] for other in neighbor_ids[agent])
+        for agent, own in rewards.items()
+    }
+
+
+def grid_view(obs: np.ndarray) -> np.ndarray:
+    """Append every junction's local features and an agent one-hot to each row.
+
+    ``obs`` is ``(batch, n_agents, obs_dim)``. The one-hot tells a shared value
+    network which junction the row belongs to.
+    """
+
+    batch, n_agents, _obs_dim = obs.shape
+    everyone = np.repeat(obs[:, None, :, :OBS_DIM].reshape(batch, 1, -1), n_agents, axis=1)
+    identity = np.repeat(np.eye(n_agents, dtype=obs.dtype)[None], batch, axis=0)
+    return np.concatenate([obs, everyone, identity], axis=-1)
+
+
 def bootstrap_targets(
     terminated: np.ndarray,
     truncated: np.ndarray,
@@ -249,6 +277,7 @@ class GridPolicy:
         self.return_scale: dict[str, object] | None = None
         self._nets = nets
         self.obs_dim = next(iter(nets.values())).obs_dim
+        self.critic_dim = next(iter(nets.values())).critic_dim
         expected = grid_obs_dim(neighbors, neighbor_phase)
         if self.obs_dim != expected:
             raise ValueError(f"observation dim is {self.obs_dim}, this arm uses {expected}")
@@ -280,15 +309,15 @@ class GridPolicy:
     def act(
         self, obs: np.ndarray, deterministic: bool
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Actions, log probabilities, and values. ``obs`` is ``(batch, n_agents, obs_dim)``."""
+        """Actions, log probabilities, and values. ``obs`` is ``(batch, n_agents, critic_dim)``."""
 
         obs = np.asarray(obs, dtype=np.float32)
-        if obs.ndim != 3 or obs.shape[1] != len(self.agents) or obs.shape[2] != self.obs_dim:
-            raise ValueError("obs must be (batch, n_agents, obs_dim)")
+        if obs.ndim != 3 or obs.shape[1] != len(self.agents) or obs.shape[2] != self.critic_dim:
+            raise ValueError("obs must be (batch, n_agents, critic_dim)")
         batch, n_agents, _obs_dim = obs.shape
         if self.shared:
             net = self.modules()[0]
-            flat = torch.as_tensor(obs.reshape(batch * n_agents, self.obs_dim))
+            flat = torch.as_tensor(obs.reshape(batch * n_agents, self.critic_dim))
             action, log_prob, value = net.act(flat, deterministic)
             return (
                 action.detach().cpu().numpy().reshape(batch, n_agents),
@@ -318,7 +347,7 @@ class GridPolicy:
                 raise KeyError(f"independent policy has no weights for {agent}")
             net = self._nets[agent]
         with torch.no_grad():
-            chosen, _log_prob, _value = net.act(torch.as_tensor(obs).reshape(1, -1), deterministic)
+            chosen = net.choose(torch.as_tensor(obs).reshape(1, -1), deterministic)
         return int(chosen.item())
 
     def save(self, path: Path) -> None:
@@ -326,6 +355,7 @@ class GridPolicy:
         net = self.modules()[0]
         payload: dict[str, Any] = {
             "agents": list(self.agents),
+            "critic_dim": self.critic_dim,
             "hidden": list(net.hidden),
             "kind": "ppo_grid",
             "n_actions": net.n_actions,
@@ -352,17 +382,18 @@ class GridPolicy:
         hidden = tuple(int(width) for width in payload["hidden"])
         obs_dim = int(payload["obs_dim"])
         n_actions = int(payload["n_actions"])
+        critic_dim = int(payload.get("critic_dim", obs_dim))
         shared = bool(payload["shared"])
         neighbors = bool(payload["neighbors"])
         agents = tuple(payload["agents"])
         if shared:
-            net = ActorCritic(obs_dim, n_actions, hidden)
+            net = ActorCritic(obs_dim, n_actions, hidden, critic_dim)
             net.load_state_dict(payload["state_dict"])
             nets = {agent: net for agent in agents}
         else:
             nets = {}
             for agent in agents:
-                net = ActorCritic(obs_dim, n_actions, hidden)
+                net = ActorCritic(obs_dim, n_actions, hidden, critic_dim)
                 net.load_state_dict(payload["state_dicts"][agent])
                 nets[agent] = net
         policy = cls(
@@ -496,14 +527,16 @@ def _make_policy(
     hidden: tuple[int, ...],
     seed: int,
     neighbor_phase: bool = False,
+    grid_critic: bool = False,
 ) -> GridPolicy:
     torch.manual_seed(seed)
     obs_dim = grid_obs_dim(neighbors, neighbor_phase)
+    critic_dim = obs_dim + len(agents) * (OBS_DIM + 1) if grid_critic else None
     if shared:
-        net = ActorCritic(obs_dim, 2, hidden)
+        net = ActorCritic(obs_dim, 2, hidden, critic_dim)
         nets = {agent: net for agent in agents}
     else:
-        nets = {agent: ActorCritic(obs_dim, 2, hidden) for agent in agents}
+        nets = {agent: ActorCritic(obs_dim, 2, hidden, critic_dim) for agent in agents}
     return GridPolicy(nets, shared=shared, neighbors=neighbors, neighbor_phase=neighbor_phase)
 
 
@@ -535,7 +568,13 @@ def _train_one(
     options: GridOptions,
 ) -> Path:
     policy = _make_policy(
-        agents, shared, neighbors, net_arch, algorithm_seed.value, options.neighbor_phase
+        agents,
+        shared,
+        neighbors,
+        net_arch,
+        algorithm_seed.value,
+        options.neighbor_phase,
+        options.grid_critic,
     )
     optimizers: dict[str, torch.optim.Optimizer] = {}
     if shared:
@@ -555,6 +594,8 @@ def _train_one(
         algorithm_seed.value,
         agents,
         options.neighbor_phase,
+        options.neighbor_reward,
+        options.grid_critic,
     )
     scale = ReturnScale(n_envs, len(policy.agents), shared=shared, gamma=gamma)
     episodes: list[dict[str, float | int]] = []
@@ -777,9 +818,12 @@ class _Pool:
         seed: int,
         agents: tuple[str, ...],
         neighbor_phase: bool = False,
+        neighbor_reward: float = 0.0,
+        grid_critic: bool = False,
     ) -> None:
         self.agents = agents
         self._seed = seed
+        self._view = grid_view if grid_critic else np.asarray
         context = get_context("spawn")
         self._procs = []
         self._conns = []
@@ -794,6 +838,7 @@ class _Pool:
                     decision_interval_s,
                     neighbors,
                     neighbor_phase,
+                    neighbor_reward,
                 ),
                 daemon=False,
             )
@@ -808,7 +853,7 @@ class _Pool:
             # a time limit, keep that generator so the demand pool keeps drawing.
             conn.send(("reset", self._seed + rank if seeded else None))
         packed = [self._recv(conn) for conn in self._conns]
-        return np.stack([item["obs"] for item in packed]).astype(np.float32)
+        return self._view(np.stack([item["obs"] for item in packed]).astype(np.float32))
 
     def step(
         self, actions: np.ndarray
@@ -826,7 +871,7 @@ class _Pool:
             if item["final"] is not None:
                 finals[index] = item["final"]
         waiting = [item["waiting_mean"] for item in packed]
-        return obs, reward, terminated, truncated, finals, waiting
+        return self._view(obs), reward, terminated, truncated, self._view(finals), waiting
 
     def close(self) -> None:
         for conn in self._conns:
@@ -861,6 +906,7 @@ def _grid_worker(
     decision_interval_s: int,
     neighbors: bool,
     neighbor_phase: bool,
+    neighbor_reward: float,
 ) -> None:
     torch.set_num_threads(1)
     env = GridEnv(
@@ -882,6 +928,8 @@ def _grid_worker(
                     conn.send(("ok", {"obs": _stack(env, observations)}))
                 elif command == "step":
                     observations, rewards, terminations, truncations, info = env.step(payload)
+                    if neighbor_reward:
+                        rewards = share_rewards(rewards, env.neighbor_ids, neighbor_reward)
                     truncated = bool(truncations[env.agents[0]])
                     terminated = bool(terminations[env.agents[0]])
                     final = _stack(env, observations) if truncated or terminated else None
