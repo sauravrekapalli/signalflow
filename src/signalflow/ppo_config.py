@@ -36,6 +36,13 @@ NET_ARCH = (64, 64)
 NORMALIZE_ADVANTAGE = True
 
 
+def discount_for_interval(decision_interval_s: int) -> tuple[float, float]:
+    """``gamma`` and ``gae_lambda`` that look as many seconds ahead as the 5 s settings."""
+
+    power = decision_interval_s / DECISION_INTERVAL_S
+    return GAMMA**power, GAE_LAMBDA**power
+
+
 def hyperparameters() -> dict[str, object]:
     """JSON-ready copy of the frozen training settings."""
 

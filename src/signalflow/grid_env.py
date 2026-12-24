@@ -38,12 +38,13 @@ from signalflow.junctions import compass_approaches, lane_owners, neighbor_map
 from signalflow.metrics import parse_tripinfo
 from signalflow.observe import (
     APPROACH_ORDER,
-    GRID_OBS_DIM,
-    OBS_DIM,
     QUEUE_START,
+    append_neighbor_signals,
+    grid_obs_dim,
     neighbor_observation,
     observation_vector,
     occupancy,
+    signal_features,
     time_loss_reward,
     time_loss_seconds,
 )
@@ -63,6 +64,7 @@ class GridEnv(gym.Env):
         *,
         decision_interval_s: int = 5,
         neighbors: bool = False,
+        neighbor_phase: bool = False,
         work_dir: Path | None = None,
         demand_pool: tuple[TrainSeed, ...] | None = None,
     ) -> None:
@@ -89,10 +91,11 @@ class GridEnv(gym.Env):
         self._scenario = scenario
         self._decision_interval_s = decision_interval_s
         self._neighbors = neighbors
+        self._neighbor_phase = neighbor_phase
         self._demand_pool = demand_pool
         self.possible_agents = junction_ids(scenario.layout)
         self.agents = self.possible_agents
-        self._obs_dim = GRID_OBS_DIM if neighbors else OBS_DIM
+        self._obs_dim = grid_obs_dim(neighbors, neighbor_phase)
         box = spaces.Box(low=0.0, high=1.0, shape=(self._obs_dim,), dtype=np.float32)
         self.observation_space = spaces.Dict({agent: box for agent in self.agents})
         self.action_space = spaces.Dict({agent: spaces.Discrete(2) for agent in self.agents})
@@ -279,6 +282,14 @@ class GridEnv(gym.Env):
                 other = self._neighbor_of[agent][direction]
                 slots.append(None if other is None else queues[other])
             observed[agent] = neighbor_observation(local[agent], tuple(slots))
+            if self._neighbor_phase:
+                others = (self._neighbor_of[agent][direction] for direction in APPROACH_ORDER)
+                observed[agent] = append_neighbor_signals(
+                    observed[agent],
+                    tuple(
+                        None if other is None else signal_features(local[other]) for other in others
+                    ),
+                )
         return observed
 
     def _local(self, agent: str) -> tuple[np.ndarray, tuple[float, ...]]:

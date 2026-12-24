@@ -609,9 +609,17 @@ def _update(
             old_values = torch.as_tensor(flat["values"][index], dtype=torch.float32)
             advantage = torch.as_tensor(flat["advantages"][index], dtype=torch.float32)
             target = torch.as_tensor(flat["returns"][index], dtype=torch.float32)
+            log_prob, entropy, values = net.evaluate(obs, actions)
+            if "can_switch" in flat:
+                # A request that cannot change the light has no effect on the return, so
+                # its advantage is noise. The value loss still uses every row.
+                acts = torch.as_tensor(flat["can_switch"][index], dtype=torch.bool)
+                if int(acts.sum()) < 2:
+                    acts = torch.ones_like(acts)
+                log_prob, old_log_prob = log_prob[acts], old_log_prob[acts]
+                advantage, entropy = advantage[acts], entropy[acts]
             if normalize_advantage and advantage.numel() > 1:
                 advantage = (advantage - advantage.mean()) / (advantage.std() + 1e-8)
-            log_prob, entropy, values = net.evaluate(obs, actions)
             ratio = torch.exp(log_prob - old_log_prob)
             pg_loss, fraction = policy_loss(ratio, advantage, clip_range)
             # clip is None: the value loss is plain mean squared error, matching
@@ -643,7 +651,9 @@ def _flatten(
 ) -> dict[str, np.ndarray]:
     time, n_envs = batch["rewards"].shape[:2]
     count = time * n_envs
+    optional = {key: batch[key].reshape(count) for key in ("can_switch",) if key in batch}
     return {
+        **optional,
         "actions": batch["actions"].reshape(count),
         "advantages": advantages.reshape(count),
         "log_probs": batch["log_probs"].reshape(count),

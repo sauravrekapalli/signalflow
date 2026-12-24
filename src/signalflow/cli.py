@@ -19,7 +19,14 @@ from signalflow.domain import (
 from signalflow.evaluate import HELDOUT_SEEDS, iter_baseline_rows
 from signalflow.harness import evaluate_controller, save_evaluation
 from signalflow.metrics import summarize
-from signalflow.ppo_config import BATCH_SIZE, N_ENVS, N_STEPS, TOTAL_TIMESTEPS
+from signalflow.ppo_config import (
+    BATCH_SIZE,
+    DECISION_INTERVAL_S,
+    N_ENVS,
+    N_STEPS,
+    TOTAL_TIMESTEPS,
+    discount_for_interval,
+)
 from signalflow.records import load_records, render_table, render_training_seeds
 from signalflow.runner import evaluate_fixed_time, inspect_network, run_episode
 from signalflow.scenarios import official_scenarios, scenario, scenario_by_name
@@ -107,12 +114,15 @@ def evaluate(argv: list[str] | None = None) -> None:
             "to remount onto this scenario (zero-shot transfer)."
         ),
     )
+    parser.add_argument("--label", help="Controller name in the record, for a trainer variant.")
     parser.add_argument("--out-dir", type=Path, default=Path("results/records"))
     parser.add_argument("--work-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
     if args.baselines == (args.controller is not None):
         parser.error("pass either --baselines or --controller")
+    if args.label and args.baselines:
+        parser.error("--label applies to learned controllers only")
     if args.allow_transfer and args.baselines:
         parser.error("--allow-transfer applies to learned controllers only")
     kinds = (
@@ -152,6 +162,7 @@ def evaluate(argv: list[str] | None = None) -> None:
                 work_root / spec.name / kind.value,
                 checkpoints=checkpoints if kind in learned else (),
                 allow_transfer=args.allow_transfer,
+                label=args.label,
             )
             path = save_evaluation(record, args.out_dir)
             print(
@@ -184,6 +195,9 @@ def train(argv: list[str] | None = None) -> None:
     parser.add_argument("--n-steps", type=int, default=N_STEPS)
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     parser.add_argument("--reward", choices=("delta", "level", "time_loss"), default="delta")
+    parser.add_argument("--decision-interval", type=int, default=DECISION_INTERVAL_S)
+    parser.add_argument("--neighbor-phase", action="store_true")
+    parser.add_argument("--skip-forced", action="store_true")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
@@ -192,6 +206,12 @@ def train(argv: list[str] | None = None) -> None:
         parser.error("independent, shared, and neighbors train on a grid layout")
     if not grid_algorithm and spec.layout is not NetworkLayout.SINGLE:
         parser.error("PPO trains on a single-intersection scenario")
+    if not grid_algorithm and (
+        args.neighbor_phase or args.skip_forced or args.decision_interval != DECISION_INTERVAL_S
+    ):
+        parser.error("the trainer variants apply to the grid arms only")
+    if args.neighbor_phase and args.algorithm != "neighbors":
+        parser.error("--neighbor-phase needs --algorithm neighbors")
     if grid_algorithm and args.reward != "time_loss":
         parser.error("the grid arms use the time-loss reward")
     try:
@@ -226,8 +246,9 @@ def train(argv: list[str] | None = None) -> None:
             reward=args.reward,
         )
     elif grid_algorithm:
-        from signalflow.ppo_grid import train_grid
+        from signalflow.ppo_grid import GridOptions, train_grid
 
+        gamma, gae_lambda = discount_for_interval(args.decision_interval)
         kind = {
             "independent": ControllerName.PPO_INDEPENDENT,
             "shared": ControllerName.PPO_SHARED,
@@ -243,6 +264,10 @@ def train(argv: list[str] | None = None) -> None:
             n_envs=args.n_envs,
             n_steps=args.n_steps,
             batch_size=args.batch_size,
+            gamma=gamma,
+            gae_lambda=gae_lambda,
+            decision_interval_s=args.decision_interval,
+            options=GridOptions(neighbor_phase=args.neighbor_phase, skip_forced=args.skip_forced),
         )
     else:
         default_root = Path("checkpoints/ppo")

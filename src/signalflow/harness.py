@@ -25,7 +25,7 @@ from signalflow.domain import (
 )
 from signalflow.evaluate import BASELINE_CONTROLLERS, score_episode
 from signalflow.metrics import summarize
-from signalflow.observe import GRID_OBS_DIM, OBS_DIM
+from signalflow.observe import OBS_DIM, grid_obs_dim
 from signalflow.policy import load_policy, run_policy_episode
 from signalflow.records import (
     SCHEMA,
@@ -55,6 +55,7 @@ def evaluate_controller(
     checkpoints: tuple[Path, ...] = (),
     deterministic: bool = True,
     allow_transfer: bool = False,
+    label: str | None = None,
 ) -> EvalRecord:
     """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written.
 
@@ -90,6 +91,7 @@ def evaluate_controller(
             checkpoints,
             deterministic=deterministic,
             allow_transfer=allow_transfer,
+            label=label,
         )
     if kind not in BASELINE_CONTROLLERS:
         raise ValueError(f"{kind.value} is not a baseline")
@@ -160,6 +162,7 @@ def _evaluate_learned(
     *,
     deterministic: bool,
     allow_transfer: bool = False,
+    label: str | None = None,
 ) -> EvalRecord:
     from signalflow.scenarios import junction_ids, scenario_by_name
 
@@ -184,7 +187,10 @@ def _evaluate_learned(
                 raise ValueError("all transfer checkpoints must share one source layout")
         interval = int(sidecar["decision_interval_s"])
         obs_dim = sidecar.get("observation_dim")
-        expected_dim = GRID_OBS_DIM if kind is ControllerName.PPO_NEIGHBORS else OBS_DIM
+        expected_dim = grid_obs_dim(
+            kind is ControllerName.PPO_NEIGHBORS,
+            bool(sidecar.get("options", {}).get("neighbor_phase", False)),
+        )
         if obs_dim != expected_dim:
             raise ValueError(
                 f"{checkpoint} observation_dim is {obs_dim}, expected {expected_dim}. "
@@ -263,13 +269,15 @@ def _evaluate_learned(
             "demand_pool": list(sidecar["demand_pool"]),
             "trained_scenario": trained_name,
         }
+        if "options" in sidecar:
+            row["options"] = sidecar["options"]
         if transferring:
             row["transfer"] = True
             row["source_layout"] = transfer_from
         settings.append(row)
-    controller_label = kind.value
+    controller_label = label or kind.value
     if transfer_from is not None:
-        controller_label = f"{kind.value}_zeroshot_{transfer_from}"
+        controller_label = f"{controller_label}_zeroshot_{transfer_from}"
     identity_settings: dict[str, Any] = {
         "checkpoints": settings,
         "deterministic_eval": deterministic,

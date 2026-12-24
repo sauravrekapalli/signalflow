@@ -12,6 +12,7 @@ import torch
 
 from signalflow.domain import ControllerName, DemandName, NetworkLayout
 from signalflow.observe import GRID_OBS_DIM, OBS_DIM, neighbor_observation
+from signalflow.ppo_config import discount_for_interval
 from signalflow.ppo_grid import (
     GridPolicy,
     ReturnScale,
@@ -248,3 +249,42 @@ def _fake_rollout(obs_dim: int) -> dict[str, np.ndarray]:
         "rewards": generator.normal(size=shape),
         "values": generator.normal(size=shape),
     }
+
+
+def test_forced_decisions_are_left_out_of_the_policy_loss_but_not_the_value_loss() -> None:
+    def updated(can_switch: np.ndarray | None, forced_action: int) -> dict[str, torch.Tensor]:
+        policy = _make_policy(_AGENTS, True, False, (8,), 0)
+        columns = {key: agent_columns(value) for key, value in _fake_rollout(OBS_DIM).items()}
+        count = columns["actions"].size
+        mask = np.arange(count).reshape(columns["actions"].shape) % 2 == 0
+        columns["actions"] = np.where(mask, columns["actions"], forced_action)
+        if can_switch is not None:
+            columns["can_switch"] = mask
+        torch.manual_seed(0)
+        _update(
+            policy.modules()[0],
+            torch.optim.Adam(policy.modules()[0].parameters(), lr=3e-3),
+            columns,
+            n_epochs=1,
+            batch_size=count,
+            clip_range=0.2,
+            ent_coef=0.0,
+            vf_coef=0.5,
+            max_grad_norm=0.5,
+            gamma=0.99,
+            gae_lambda=0.95,
+            normalize_advantage=True,
+        )
+        return policy.modules()[0].policy_head.state_dict()
+
+    masked = np.array(True)
+    # What was asked for on a forced step cannot move the masked policy.
+    assert torch.equal(updated(masked, 0)["weight"], updated(masked, 1)["weight"])
+    assert not torch.equal(updated(None, 0)["weight"], updated(None, 1)["weight"])
+
+
+def test_discount_keeps_its_horizon_in_seconds() -> None:
+    assert discount_for_interval(5) == (0.99, 0.95)
+    gamma, gae_lambda = discount_for_interval(2)
+    assert gamma ** (10 / 2) == pytest.approx(0.99 ** (10 / 5))
+    assert gae_lambda ** (10 / 2) == pytest.approx(0.95 ** (10 / 5))

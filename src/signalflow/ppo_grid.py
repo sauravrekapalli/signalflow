@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import traceback
+from dataclasses import asdict, dataclass
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ import torch
 
 from signalflow.domain import ControllerName, Scenario, TrainSeed
 from signalflow.grid_env import GridEnv
-from signalflow.observe import GRID_OBS_DIM, OBS_DIM
+from signalflow.observe import can_switch, grid_obs_dim
 from signalflow.ppo_config import (
     BATCH_SIZE,
     CLIP_RANGE,
@@ -69,6 +70,19 @@ from signalflow.scenarios import junction_ids
 GRID_TOTAL_TIMESTEPS = 153_600
 # The held-out spread is the sample standard deviation across these seeds.
 GRID_ALGORITHM_SEEDS = (0, 1, 2, 3, 4)
+
+
+@dataclass(frozen=True, slots=True)
+class GridOptions:
+    """Changes to the published grid trainer. Every default reproduces it.
+
+    ``neighbor_phase`` adds each neighbor's light to the neighbor observation.
+    ``skip_forced`` leaves decisions that cannot change the light out of the
+    policy loss.
+    """
+
+    neighbor_phase: bool = False
+    skip_forced: bool = False
 
 
 def grid_algorithm_seeds() -> tuple[TrainSeed, ...]:
@@ -219,6 +233,7 @@ class GridPolicy:
         *,
         shared: bool,
         neighbors: bool,
+        neighbor_phase: bool = False,
     ) -> None:
         agents = tuple(nets)
         if not agents:
@@ -230,10 +245,11 @@ class GridPolicy:
         self.agents = agents
         self.shared = shared
         self.neighbors = neighbors
+        self.neighbor_phase = neighbor_phase
         self.return_scale: dict[str, object] | None = None
         self._nets = nets
         self.obs_dim = next(iter(nets.values())).obs_dim
-        expected = GRID_OBS_DIM if neighbors else OBS_DIM
+        expected = grid_obs_dim(neighbors, neighbor_phase)
         if self.obs_dim != expected:
             raise ValueError(f"observation dim is {self.obs_dim}, this arm uses {expected}")
         for net in self.modules():
@@ -252,7 +268,12 @@ class GridPolicy:
         if not self.shared:
             raise ValueError("only a shared policy remounts onto another agent set")
         net = self.modules()[0]
-        policy = GridPolicy({agent: net for agent in agents}, shared=True, neighbors=self.neighbors)
+        policy = GridPolicy(
+            {agent: net for agent in agents},
+            shared=True,
+            neighbors=self.neighbors,
+            neighbor_phase=self.neighbor_phase,
+        )
         policy.return_scale = None if self.return_scale is None else dict(self.return_scale)
         return policy
 
@@ -308,6 +329,7 @@ class GridPolicy:
             "hidden": list(net.hidden),
             "kind": "ppo_grid",
             "n_actions": net.n_actions,
+            "neighbor_phase": self.neighbor_phase,
             "neighbors": self.neighbors,
             "obs_dim": self.obs_dim,
             "shared": self.shared,
@@ -343,7 +365,12 @@ class GridPolicy:
                 net = ActorCritic(obs_dim, n_actions, hidden)
                 net.load_state_dict(payload["state_dicts"][agent])
                 nets[agent] = net
-        policy = cls(nets, shared=shared, neighbors=neighbors)
+        policy = cls(
+            nets,
+            shared=shared,
+            neighbors=neighbors,
+            neighbor_phase=bool(payload.get("neighbor_phase", False)),
+        )
         saved = payload.get("return_scale")
         policy.return_scale = None if saved is None else dict(saved)
         return policy
@@ -371,6 +398,7 @@ def train_grid(
     net_arch: tuple[int, ...] = NET_ARCH,
     normalize_advantage: bool = NORMALIZE_ADVANTAGE,
     decision_interval_s: int = DECISION_INTERVAL_S,
+    options: GridOptions = GridOptions(),
 ) -> tuple[Path, ...]:
     """Train one checkpoint per algorithm seed.
 
@@ -414,6 +442,7 @@ def train_grid(
             net_arch=net_arch,
             normalize_advantage=normalize_advantage,
             decision_interval_s=decision_interval_s,
+            options=options,
         )
         for seed in seeds
     )
@@ -433,6 +462,7 @@ def run_grid_episode(
         scenario,
         decision_interval_s=decision_interval_s,
         neighbors=policy.neighbors,
+        neighbor_phase=policy.neighbor_phase,
         work_dir=work_dir,
     )
     try:
@@ -465,15 +495,16 @@ def _make_policy(
     neighbors: bool,
     hidden: tuple[int, ...],
     seed: int,
+    neighbor_phase: bool = False,
 ) -> GridPolicy:
     torch.manual_seed(seed)
-    obs_dim = GRID_OBS_DIM if neighbors else OBS_DIM
+    obs_dim = grid_obs_dim(neighbors, neighbor_phase)
     if shared:
         net = ActorCritic(obs_dim, 2, hidden)
         nets = {agent: net for agent in agents}
     else:
         nets = {agent: ActorCritic(obs_dim, 2, hidden) for agent in agents}
-    return GridPolicy(nets, shared=shared, neighbors=neighbors)
+    return GridPolicy(nets, shared=shared, neighbors=neighbors, neighbor_phase=neighbor_phase)
 
 
 def _train_one(
@@ -501,8 +532,11 @@ def _train_one(
     net_arch: tuple[int, ...],
     normalize_advantage: bool,
     decision_interval_s: int,
+    options: GridOptions,
 ) -> Path:
-    policy = _make_policy(agents, shared, neighbors, net_arch, algorithm_seed.value)
+    policy = _make_policy(
+        agents, shared, neighbors, net_arch, algorithm_seed.value, options.neighbor_phase
+    )
     optimizers: dict[str, torch.optim.Optimizer] = {}
     if shared:
         optimizer = torch.optim.Adam(policy.modules()[0].parameters(), lr=learning_rate, eps=1e-5)
@@ -520,6 +554,7 @@ def _train_one(
         n_envs,
         algorithm_seed.value,
         agents,
+        options.neighbor_phase,
     )
     scale = ReturnScale(n_envs, len(policy.agents), shared=shared, gamma=gamma)
     episodes: list[dict[str, float | int]] = []
@@ -541,6 +576,8 @@ def _train_one(
                 steps,
                 scale,
             )
+            if options.skip_forced:
+                batch["can_switch"] = can_switch(batch["observations"])
             steps += n_envs * n_steps
             stats = _learn(
                 policy,
@@ -596,6 +633,7 @@ def _train_one(
         }
         sidecar["hyperparameters"]["neighbors"] = neighbors
         sidecar["hyperparameters"]["shared"] = shared
+        sidecar["options"] = asdict(options)
         stem.with_suffix(".json").write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n")
         curve = {
             "algorithm": algorithm.value,
@@ -738,6 +776,7 @@ class _Pool:
         n_envs: int,
         seed: int,
         agents: tuple[str, ...],
+        neighbor_phase: bool = False,
     ) -> None:
         self.agents = agents
         self._seed = seed
@@ -748,7 +787,14 @@ class _Pool:
             parent, child = context.Pipe(duplex=True)
             proc = context.Process(
                 target=_grid_worker,
-                args=(child, scenario, demand_pool, decision_interval_s, neighbors),
+                args=(
+                    child,
+                    scenario,
+                    demand_pool,
+                    decision_interval_s,
+                    neighbors,
+                    neighbor_phase,
+                ),
                 daemon=False,
             )
             proc.start()
@@ -814,12 +860,14 @@ def _grid_worker(
     demand_pool: tuple[TrainSeed, ...],
     decision_interval_s: int,
     neighbors: bool,
+    neighbor_phase: bool,
 ) -> None:
     torch.set_num_threads(1)
     env = GridEnv(
         scenario,
         decision_interval_s=decision_interval_s,
         neighbors=neighbors,
+        neighbor_phase=neighbor_phase,
         demand_pool=demand_pool,
     )
     try:

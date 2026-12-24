@@ -45,6 +45,19 @@ OBS_DIM = GREEN_ELAPSED + 1
 APPROACH_ORDER = (Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST)
 NEIGHBOR_DIM = N_APPROACHES * len(APPROACH_ORDER)
 GRID_OBS_DIM = OBS_DIM + NEIGHBOR_DIM
+# Optional second neighbor block: each neighbor's phase one-hot, yellow flag, and
+# elapsed green. Queues alone do not say when the neighbor will release a platoon.
+SIGNAL_DIM = 4
+PHASE_OBS_DIM = GRID_OBS_DIM + SIGNAL_DIM * len(APPROACH_ORDER)
+
+
+def grid_obs_dim(neighbors: bool, neighbor_phase: bool) -> int:
+    if neighbor_phase and not neighbors:
+        raise ValueError("neighbor phase needs the neighbor queues")
+    if neighbor_phase:
+        return PHASE_OBS_DIM
+    return GRID_OBS_DIM if neighbors else OBS_DIM
+
 
 _SPACING_M = VEHICLE_LENGTH_M + MIN_GAP_M
 
@@ -134,6 +147,32 @@ def neighbor_observation(
     if vector.shape != (GRID_OBS_DIM,) or float(vector.min()) < 0.0 or float(vector.max()) > 1.0:
         raise ValueError("neighbor observation left the unit box")
     return vector
+
+
+def signal_features(local: np.ndarray) -> tuple[float, ...]:
+    """Phase one-hot, yellow flag, and elapsed green, from a local vector."""
+
+    return tuple(float(local[i]) for i in (PHASE_NS, PHASE_EW, IN_TRANSITION, GREEN_ELAPSED))
+
+
+def append_neighbor_signals(
+    observed: np.ndarray, signals: tuple[tuple[float, ...] | None, ...]
+) -> np.ndarray:
+    """Add each neighbor's signal in ``APPROACH_ORDER``. A missing neighbor is zeros."""
+
+    if len(signals) != len(APPROACH_ORDER):
+        raise ValueError(f"expected {len(APPROACH_ORDER)} neighbor slots")
+    block = [value for slot in signals for value in (slot or (0.0,) * SIGNAL_DIM)]
+    vector = np.concatenate([observed, np.asarray(block, dtype=np.float32)])
+    if vector.shape != (PHASE_OBS_DIM,):
+        raise ValueError(f"expected {PHASE_OBS_DIM} features, got {vector.shape}")
+    return vector
+
+
+def can_switch(observations: np.ndarray) -> np.ndarray:
+    """True where the action can change the light: min green is open and it is not yellow."""
+
+    return (observations[..., MIN_GREEN] > 0.5) & (observations[..., IN_TRANSITION] < 0.5)
 
 
 def delay_reward(waiting_before: float, waiting_after: float) -> float:

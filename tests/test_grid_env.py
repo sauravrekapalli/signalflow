@@ -24,7 +24,11 @@ from signalflow.observe import (
     MIN_GREEN,
     OBS_DIM,
     PHASE_NS,
+    PHASE_OBS_DIM,
     QUEUE_START,
+    SIGNAL_DIM,
+    can_switch,
+    signal_features,
 )
 from signalflow.ppo_grid import GridPolicy, _make_policy
 from signalflow.scenarios import (
@@ -212,3 +216,51 @@ def test_a_local_observation_stays_thirteen_floats(tmp_path: Path) -> None:
         assert float(observations["B1"].max()) <= 1.0
     finally:
         env.close()
+
+
+def test_neighbor_phase_reports_each_neighbors_light(tmp_path: Path) -> None:
+    spec = scenario(NetworkLayout.GRID_2X2, DemandName.BALANCED, horizon_s=60, insert_end_s=20)
+    env = GridEnv(
+        spec,
+        decision_interval_s=5,
+        neighbors=True,
+        neighbor_phase=True,
+        work_dir=tmp_path / "phase",
+    )
+    try:
+        observations, _info = env.reset(seed=0, options={"demand_seed": TrainSeed(0)})
+        assert observations["A0"].shape == (PHASE_OBS_DIM,)
+        for _step in range(4):
+            # Only B0, east of A0, asks for east-west, so the two neighbors differ.
+            observations, *_rest = env.step({agent: int(agent == "B0") for agent in env.agents})
+        north, east, south, west = observations["A0"][GRID_OBS_DIM:].reshape(4, SIGNAL_DIM)
+        assert north == pytest.approx(signal_features(observations["A1"]))
+        assert east == pytest.approx(signal_features(observations["B0"]))
+        assert north[0] == 1.0 and east[1] == 1.0
+        assert not south.any() and not west.any()
+    finally:
+        env.close()
+
+
+def test_a_request_matters_exactly_when_can_switch_says_so(tmp_path: Path) -> None:
+    spec = scenario(NetworkLayout.GRID_2X2, DemandName.BALANCED, horizon_s=80, insert_end_s=20)
+
+    def lights(flip_at: int) -> tuple[list[bool], list[str]]:
+        env = GridEnv(spec, decision_interval_s=2, work_dir=tmp_path / f"flip-{flip_at}")
+        flags, seen = [], []
+        try:
+            observations, _info = env.reset(seed=0, options={"demand_seed": TrainSeed(0)})
+            for step in range(12):
+                flags.append(bool(can_switch(observations["A0"])))
+                observations, *_rest = env.step(
+                    {agent: int(step == flip_at) for agent in env.agents}
+                )
+                seen.append(str(observations["A0"][[0, 1, 3]]))
+        finally:
+            env.close()
+        return flags, seen
+
+    flags, never = lights(-1)
+    assert True in flags and False in flags
+    for step in range(flags.index(True) + 1):
+        assert (lights(step)[1] != never) == flags[step]
