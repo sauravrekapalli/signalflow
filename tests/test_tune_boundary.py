@@ -44,18 +44,21 @@ def test_the_frozen_plans_are_the_search_winners() -> None:
     grid_rush = scenario(NetworkLayout.GRID_2X2, DemandName.RUSH_EW)
     assert tuned_plan(single) == FixedPlan(10, 10)
     assert tuned_plan(rush) == FixedPlan(10, 22)
-    assert tuned_plan(grid) == FixedPlan(30, 30)
-    assert tuned_plan(grid_rush) == FixedPlan(10, 30, ew_offset_s=0, ns_offset_s=17)
+    assert tuned_plan(grid) == FixedPlan(10, 10, ew_offset_s=14, ns_offset_s=14)
+    assert tuned_plan(grid_rush) == FixedPlan(10, 14, ew_offset_s=16, ns_offset_s=16)
     big = scenario(NetworkLayout.GRID_3X3, DemandName.BALANCED)
     big_rush = scenario(NetworkLayout.GRID_3X3, DemandName.RUSH_EW)
     assert tuned_plan(big) == FixedPlan(11, 11, ew_offset_s=15, ns_offset_s=15)
     assert tuned_plan(big_rush) == FixedPlan(10, 14, ew_offset_s=16, ns_offset_s=16)
 
 
+@pytest.mark.parametrize("layout", [NetworkLayout.GRID_2X2, NetworkLayout.GRID_3X3])
 @pytest.mark.parametrize("demand", list(DemandName))
-def test_the_3x3_search_can_reach_its_frozen_plan(demand: DemandName) -> None:
+def test_the_grid_search_can_reach_its_frozen_plan(
+    layout: NetworkLayout, demand: DemandName
+) -> None:
     candidates = half_cycle_candidates(demand)
-    assert tuned_plan(scenario(NetworkLayout.GRID_3X3, demand)) in candidates
+    assert tuned_plan(scenario(layout, demand)) in candidates
     for plan in candidates:
         assert plan.ew_offset_s == plan.ns_offset_s == plan.cycle_s // 2
 

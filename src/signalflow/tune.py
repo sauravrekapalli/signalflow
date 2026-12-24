@@ -20,10 +20,6 @@ from signalflow.metrics import summarize
 # The three seeds the search is allowed to see. Held-out starts at 900_000_000.
 TRAIN_TUNE_SEEDS = (TrainSeed(0), TrainSeed(1), TrainSeed(2))
 
-# Free-flow time on an internal grid edge is 185.6 / 13.89 ≈ 13.4 s.
-# 13 and 14 bracket that. 0 is no wave. The sign is the direction of the wave.
-_TRAVEL_OFFSETS = (-14, -13, 0, 13, 14)
-
 
 def split_candidates(demand: DemandName) -> tuple[FixedPlan, ...]:
     if demand is DemandName.BALANCED:
@@ -34,18 +30,6 @@ def split_candidates(demand: DemandName) -> tuple[FixedPlan, ...]:
     else:
         raise AssertionError(demand)
     return tuple(FixedPlan(ns, ew) for ns, ew in pairs)
-
-
-def offset_candidates(plan: FixedPlan) -> tuple[FixedPlan, ...]:
-    """Travel-time offsets, plus half a cycle, on both axes."""
-
-    half = plan.cycle_s // 2
-    offsets = tuple(dict.fromkeys((*_TRAVEL_OFFSETS, half, -half)))
-    return tuple(
-        FixedPlan(plan.ns_green_s, plan.ew_green_s, ew_offset, ns_offset)
-        for ew_offset in offsets
-        for ns_offset in offsets
-    )
 
 
 def half_cycle_candidates(demand: DemandName) -> tuple[FixedPlan, ...]:
@@ -249,7 +233,7 @@ def main(argv: list[str] | None = None) -> None:
     with tempfile.TemporaryDirectory(prefix="signalflow-tune-") as directory:
         root = Path(directory)
         for spec in specs:
-            if spec.layout is NetworkLayout.GRID_3X3:
+            if spec.layout.is_grid:
                 plan, score, _rows = search(
                     spec,
                     half_cycle_candidates(spec.demand),
@@ -267,15 +251,6 @@ def main(argv: list[str] | None = None) -> None:
                 workers=workers,
             )
             print(f"SPLIT {spec.name} {plan} train_mean={score:.3f}", flush=True)
-            if spec.layout.is_grid:
-                plan, score, _rows = search(
-                    spec,
-                    offset_candidates(plan),
-                    TRAIN_TUNE_SEEDS,
-                    root / spec.name / "offset",
-                    workers=workers,
-                )
-                print(f"OFFSET {spec.name} {plan} train_mean={score:.3f}", flush=True)
 
 
 if __name__ == "__main__":
