@@ -4,6 +4,8 @@ One network per training run drives every light of both grids, in balanced, rush
 
 The tables show mean tripinfo timeLoss in seconds over ten demand seeds, 300 to 309. No training, tuning or choice used these seeds. They come from SUMO, and no vehicle was left unfinished. The network column is the mean of the five runs.
 
+The same comparison on the held-out seeds is in [held-out.md](held-out.md). Two more kinds of networks have their own pages: [any street layout](street-layouts.md) and [turning traffic](turning.md).
+
 - **Best plan** is the best fixed plan known for that row, with its own split and offset at every junction (`plans.json`). It was searched on train seeds 0 to 19 and is stronger than `fixed_tuned` on the 3x3.
 - **Plan and cars** is a hand-written controller that follows the plan's clock and leaves it when the cars it sees give a reason. It is tuned for each row. It is not part of this repository.
 - **Imperfect drivers** are SUMO's defaults: `sigma` 0.5 and `speedDev` 0.1. Plans and controller are tuned again for them.

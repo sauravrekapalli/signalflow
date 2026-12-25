@@ -124,6 +124,19 @@ Training on the 3x3 did not clearly beat reusing the 2x2 policy. Neighbors is 10
 
 The tuned grid plans use short greens with each junction half a cycle from its neighbors. The 3x3 plans are 11 s and 11 s on balanced demand, and 10 s north-south and 14 s east-west on rush. The 2x2 plans are 10 s and 10 s, and the same 10 s and 14 s. They were chosen on training seeds 0, 1, and 2. An earlier search picked the split before the offset and never tried that shape. It froze 2x2 plans that scored 19.672 s and 12.631 s on the held-out seeds, and the learned policies beat those.
 
+### Networks that see where the cars are
+
+The policies above see one number per road. The networks in `checkpoints/comparisons` see the position and speed of every car near a light, decide every second, and were trained on far more simulated traffic. One network per training run drives all demands, with perfect drivers and with SUMO's default ones. On the held-out seeds every one of the 24 cases (two grids, three demands, two kinds of drivers, greens of at least 10 s or 7 s) goes to the networks. With 10 s greens their mean delay is 9 to 19% below the best fixed plan known for that case, and with 7 s greens 7 to 27% below plans searched for 7 s. See [results/networks/README.md](results/networks/README.md), which also has a hand-written controller that sees the cars.
+
+All held-out scores of these networks are in [results/networks/held-out.md](results/networks/held-out.md).
+
+Two further kinds of networks go beyond the 200 m grids with straight traffic:
+
+- **Any street layout.** Two training runs, scored on twelve layouts from 2x2 to 4x4 lights with streets of 100 to 400 m that were not in the training. Their mean delay is 9% below the best fixed plans on average, and lower in 88 of 96 comparisons. The plan is clearly better on one layout: an uneven 4x4 in rush with perfect drivers, where the networks' mean is 19% higher. See [results/networks/street-layouts.md](results/networks/street-layouts.md).
+- **Turning traffic.** At every light 10% of the cars turn left and 10% turn right. A waiting left turn blocks its lane, and in rush the other controllers jam. Mean delay is 25 to 71% below a max-pressure rule tuned for each case, the strongest opponent, and no car is left unfinished. See [results/networks/turning.md](results/networks/turning.md).
+
+These networks were trained on a fast copy of the simulator. It follows SUMO's source, so it and the training code come in a separate pull request under SUMO's license. Every score here is from SUMO itself, and the scripts named on those pages repeat the scores of the networks. The hand-written opponents run in a separate program that is not in this repository.
+
 ## Figures
 
 `uv run python scripts/make_figures.py` reads the committed tables and writes PNGs under `docs/figures/`.
