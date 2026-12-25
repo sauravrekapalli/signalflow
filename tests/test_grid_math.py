@@ -4,6 +4,7 @@ The column layout is the whole of "experiences from all four agents go into
 one update." GAE on one agent's block has to match GAE on that agent alone.
 """
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,23 @@ import pytest
 import torch
 
 from signalflow.domain import ControllerName, DemandName, NetworkLayout
-from signalflow.observe import GRID_OBS_DIM, OBS_DIM, neighbor_observation
+from signalflow.observe import (
+    CELL_OBS_DIM,
+    DENSITY_START,
+    GREEN_ELAPSED,
+    GRID_OBS_DIM,
+    N_CELLS,
+    N_STREET_CELLS,
+    NEIGHBOR_CELL_OBS_DIM,
+    OBS_DIM,
+    PHASE_EW,
+    PHASE_NS,
+    PHASE_OBS_DIM,
+    QUEUE_START,
+    SIGNAL_DIM,
+    SPEED_OBS_DIM,
+    neighbor_observation,
+)
 from signalflow.ppo_config import discount_for_interval
 from signalflow.ppo_grid import (
     GridPolicy,
@@ -316,3 +333,75 @@ def test_grid_critic_sees_the_whole_grid_and_the_policy_does_not(tmp_path: Path)
     loaded = GridPolicy.load(tmp_path / "seed-0.pt")
     moved_to = loaded.remount(junction_ids(NetworkLayout.GRID_3X3))
     assert moved_to.action("C2", obs[0, 0]) == policy.action("A0", obs[0, 0])
+
+
+def _quarter_turn(obs: np.ndarray) -> np.ndarray:
+    """The same traffic with northbound cars now eastbound, eastbound southbound, and so on."""
+
+    turned = obs.copy()
+    turned[[PHASE_NS, PHASE_EW]] = obs[[PHASE_EW, PHASE_NS]]
+    for start, stop in (
+        (DENSITY_START, QUEUE_START),
+        (QUEUE_START, GREEN_ELAPSED),
+        (GRID_OBS_DIM, PHASE_OBS_DIM),
+        (PHASE_OBS_DIM, CELL_OBS_DIM),
+        (NEIGHBOR_CELL_OBS_DIM, SPEED_OBS_DIM),
+    ):
+        turned[start:stop] = np.roll(obs[start:stop].reshape(4, -1), 1, axis=0).reshape(-1)
+    signals = turned[GRID_OBS_DIM:PHASE_OBS_DIM].reshape(4, SIGNAL_DIM)
+    signals[:, :2] = signals[:, 1::-1].copy()
+    # The neighbors turn, and so do the approaches of each neighbor.
+    around = slice(CELL_OBS_DIM, NEIGHBOR_CELL_OBS_DIM)
+    streets = obs[around].reshape(-1, 4, N_STREET_CELLS)
+    turned[around] = np.roll(np.roll(streets, 1, axis=0), 1, axis=1).reshape(-1)
+    return turned
+
+
+@pytest.mark.parametrize(
+    ("neighbor_cells", "lane_speeds"), [(False, False), (True, False), (True, True)]
+)
+def test_the_approach_network_turns_with_the_grid(
+    tmp_path: Path, neighbor_cells: bool, lane_speeds: bool
+) -> None:
+    policy = _make_policy(
+        _AGENTS,
+        True,
+        True,
+        (8, 8),
+        0,
+        neighbor_phase=True,
+        lane_cells=True,
+        neighbor_cells=neighbor_cells,
+        lane_speeds=lane_speeds,
+        approach_net=True,
+    )
+    obs = np.random.default_rng(0).random(policy.obs_dim, dtype=np.float32)
+    obs[[PHASE_NS, PHASE_EW]] = (1.0, 0.0)
+    rows = torch.as_tensor(np.stack([obs, _quarter_turn(obs)]))
+    net = policy.modules()[0]
+    log_prob, _entropy, values = net.evaluate(rows, torch.tensor([PHASE_NS, PHASE_EW]))
+    assert log_prob[0].item() == pytest.approx(log_prob[1].item())
+    assert log_prob[0].item() != pytest.approx(math.log(0.5), abs=1e-9)
+    assert values[0].item() == pytest.approx(values[1].item())
+    # A car on any approach, near the stop line or on the street before it, changes the choice.
+    seen = [PHASE_OBS_DIM + slot * N_CELLS + cell for slot in range(4) for cell in (0, N_CELLS - 1)]
+    if neighbor_cells:
+        # So does a car at any neighbor, unless it is on the street that leads here. Those
+        # cars are already on this junction's own approach.
+        seen += [
+            CELL_OBS_DIM + (4 * neighbor + slot) * N_STREET_CELLS
+            for neighbor in range(4)
+            for slot in range(4)
+            if slot != (neighbor + 2) % 4
+        ]
+    if lane_speeds:
+        seen += [NEIGHBOR_CELL_OBS_DIM + slot * N_CELLS for slot in range(4)]
+    for position in seen:
+        moved = rows[0].clone()
+        moved[position] += 1.0
+        changed, _entropy, _value = net.evaluate(moved[None], torch.tensor([PHASE_NS]))
+        assert changed.item() != log_prob[0].item()
+    policy.save(tmp_path / "seed-0.pt")
+    loaded = GridPolicy.load(tmp_path / "seed-0.pt").remount(junction_ids(NetworkLayout.GRID_3X3))
+    batch = np.stack([obs] * 9)[None]
+    assert loaded.act(batch, True)[2][0, 8] == pytest.approx(values[0].item())

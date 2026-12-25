@@ -201,6 +201,12 @@ def train(argv: list[str] | None = None) -> None:
     parser.add_argument("--skip-forced", action="store_true")
     parser.add_argument("--neighbor-reward", type=float, default=0.0)
     parser.add_argument("--grid-critic", action="store_true")
+    parser.add_argument("--lane-cells", action="store_true")
+    parser.add_argument("--neighbor-cells", action="store_true")
+    parser.add_argument("--lane-speeds", action="store_true")
+    parser.add_argument("--approach-net", action="store_true")
+    parser.add_argument("--gamma", type=float, help="Default: 0.99 per 5 s, rescaled.")
+    parser.add_argument("--gae-lambda", type=float, help="Default: 0.95 per 5 s, rescaled.")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args(argv)
     spec = _scenario(parser, args.scenario)
@@ -214,11 +220,25 @@ def train(argv: list[str] | None = None) -> None:
         or args.skip_forced
         or args.neighbor_reward
         or args.grid_critic
+        or args.lane_cells
+        or args.neighbor_cells
+        or args.lane_speeds
+        or args.approach_net
+        or args.gamma is not None
+        or args.gae_lambda is not None
         or args.decision_interval != DECISION_INTERVAL_S
     ):
         parser.error("the trainer variants apply to the grid arms only")
     if args.neighbor_phase and args.algorithm != "neighbors":
         parser.error("--neighbor-phase needs --algorithm neighbors")
+    if args.lane_cells and not args.neighbor_phase:
+        parser.error("--lane-cells needs --neighbor-phase")
+    if args.neighbor_cells and not args.lane_cells:
+        parser.error("--neighbor-cells needs --lane-cells")
+    if args.lane_speeds and not args.neighbor_cells:
+        parser.error("--lane-speeds needs --neighbor-cells")
+    if args.approach_net and (not args.lane_cells or args.grid_critic):
+        parser.error("--approach-net needs --lane-cells and has no grid critic")
     if grid_algorithm and args.reward != "time_loss":
         parser.error("the grid arms use the time-loss reward")
     try:
@@ -261,6 +281,10 @@ def train(argv: list[str] | None = None) -> None:
             skip_forced=args.skip_forced,
             neighbor_reward=args.neighbor_reward,
             grid_critic=args.grid_critic,
+            lane_cells=args.lane_cells,
+            neighbor_cells=args.neighbor_cells,
+            lane_speeds=args.lane_speeds,
+            approach_net=args.approach_net,
         )
         kind = {
             "independent": ControllerName.PPO_INDEPENDENT,
@@ -277,8 +301,8 @@ def train(argv: list[str] | None = None) -> None:
             n_envs=args.n_envs,
             n_steps=args.n_steps,
             batch_size=args.batch_size,
-            gamma=gamma,
-            gae_lambda=gae_lambda,
+            gamma=gamma if args.gamma is None else args.gamma,
+            gae_lambda=gae_lambda if args.gae_lambda is None else args.gae_lambda,
             decision_interval_s=args.decision_interval,
             options=options,
         )

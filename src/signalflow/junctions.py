@@ -112,6 +112,31 @@ def compass_approaches(net_path: Path, tls_id: str) -> tuple[ApproachLane, ...]:
     return tuple(by_direction[direction] for direction in APPROACH_ORDER)
 
 
+def approach_routes(net_path: Path, tls_id: str) -> tuple[dict[str, float], ...]:
+    """The lanes that lead straight to each stop line, in north, east, south, west order.
+
+    A lane maps to the distance from its start to the stop line, so a car's distance is
+    that minus its lane position. The route is the approach lane and, when another signal
+    feeds it, that junction's through lane and the street before it.
+    """
+
+    net = _sumolib().net.readNet(str(net_path), withInternal=True)
+    routes = []
+    for approach in compass_approaches(net_path, tls_id):
+        starts = {approach.lane_id: approach.length_m}
+        for connections in net.getLane(approach.lane_id).getEdge().getIncoming().values():
+            for connection in connections:
+                via = connection.getViaLaneID()
+                if connection.getDirection() != "s" or not via:
+                    continue
+                through = net.getLane(via)
+                street = connection.getFromLane()
+                starts[through.getID()] = approach.length_m + float(through.getLength())
+                starts[street.getID()] = starts[through.getID()] + float(street.getLength())
+        routes.append(starts)
+    return tuple(routes)
+
+
 def neighbor_map(net_path: Path) -> dict[str, dict[Direction, str | None]]:
     """Neighbor junction in each compass direction, or None at the fringe.
 

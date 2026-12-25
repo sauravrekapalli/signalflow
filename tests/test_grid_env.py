@@ -19,16 +19,23 @@ from signalflow.junctions import compass_approaches, lane_owners, neighbor_map
 from signalflow.metrics import summarize
 from signalflow.observe import (
     APPROACH_ORDER,
+    CELL_OBS_DIM,
     GREEN_ELAPSED,
     GRID_OBS_DIM,
     MIN_GREEN,
+    N_CELLS,
+    N_STREET_CELLS,
+    NEIGHBOR_CELL_OBS_DIM,
     OBS_DIM,
     PHASE_NS,
     PHASE_OBS_DIM,
     QUEUE_START,
     SIGNAL_DIM,
+    SPEED_OBS_DIM,
     can_switch,
+    cell_occupancy,
     signal_features,
+    slowness,
 )
 from signalflow.ppo_grid import GridPolicy, _make_policy
 from signalflow.scenarios import (
@@ -264,3 +271,59 @@ def test_a_request_matters_exactly_when_can_switch_says_so(tmp_path: Path) -> No
     assert True in flags and False in flags
     for step in range(flags.index(True) + 1):
         assert (lights(step)[1] != never) == flags[step]
+
+
+def test_lane_cells_show_each_car_and_its_speed_to_its_next_two_signals(tmp_path: Path) -> None:
+    spec = scenario(NetworkLayout.GRID_3X3, DemandName.RUSH_EW, horizon_s=200, insert_end_s=200)
+    env = GridEnv(
+        spec,
+        decision_interval_s=2,
+        neighbors=True,
+        neighbor_phase=True,
+        lane_cells=True,
+        neighbor_cells=True,
+        lane_speeds=True,
+        work_dir=tmp_path / "cells",
+    )
+    # The straight link of each approach in SUMO's signal string.
+    slot_of_link = {7: 0, 10: 1, 1: 2, 4: 3}
+    try:
+        observations, _info = env.reset(seed=0, options={"demand_seed": TrainSeed(0)})
+        assert observations["A0"].shape == (SPEED_OBS_DIM,)
+        assert not observations["A0"][PHASE_OBS_DIM:].any()
+        for _step in range(75):
+            observations, *_rest = env.step({agent: int(agent < "B1") for agent in env.agents})
+        # SUMO's own list of the signals ahead of every car, with the distance to each.
+        distances: dict[tuple[str, int], list[float]] = {}
+        slow: dict[tuple[str, int], list[float]] = {}
+        for vehicle_id in env._traci.vehicle.getIDList():
+            ahead = env._traci.vehicle.getNextTLS(vehicle_id)
+            for tls_id, link, distance_m, _shown in ahead[:2]:
+                approach = (tls_id, slot_of_link[link])
+                distances.setdefault(approach, []).append(distance_m)
+                speed = env._traci.vehicle.getSpeed(vehicle_id)
+                slow.setdefault(approach, []).append(slowness(speed))
+        assert len(distances) > 20
+        for agent in env.agents:
+            cells = observations[agent][PHASE_OBS_DIM:CELL_OBS_DIM].reshape(4, N_CELLS)
+            speeds = observations[agent][NEIGHBOR_CELL_OBS_DIM:].reshape(4, N_CELLS)
+            for slot in range(4):
+                cars = distances.get((agent, slot), [])
+                assert cells[slot] == pytest.approx(cell_occupancy(cars), abs=1e-3)
+                expected = cell_occupancy(cars, slow.get((agent, slot), []))
+                assert speeds[slot] == pytest.approx(expected, abs=1e-3)
+        assert 0 < speeds.max() <= 1
+        # B1 is in the middle and A0 is in the south-west corner.
+        around = {"B1": ("B2", "C1", "B0", "A1"), "A0": ("A1", "B0", None, None)}
+        for agent, neighbors in around.items():
+            streets = observations[agent][CELL_OBS_DIM:NEIGHBOR_CELL_OBS_DIM]
+            streets = streets.reshape(4, 4, N_STREET_CELLS)
+            for shown, neighbor in zip(streets, neighbors, strict=True):
+                if neighbor is None:
+                    assert not shown.any()
+                    continue
+                own = observations[neighbor][PHASE_OBS_DIM:CELL_OBS_DIM].reshape(4, N_CELLS)
+                assert shown.any()
+                assert (shown == own[:, :N_STREET_CELLS]).all()
+    finally:
+        env.close()

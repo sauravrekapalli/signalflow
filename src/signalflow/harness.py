@@ -190,6 +190,9 @@ def _evaluate_learned(
         expected_dim = grid_obs_dim(
             kind is ControllerName.PPO_NEIGHBORS,
             bool(sidecar.get("options", {}).get("neighbor_phase", False)),
+            bool(sidecar.get("options", {}).get("lane_cells", False)),
+            bool(sidecar.get("options", {}).get("neighbor_cells", False)),
+            bool(sidecar.get("options", {}).get("lane_speeds", False)),
         )
         if obs_dim != expected_dim:
             raise ValueError(

@@ -107,3 +107,37 @@ def test_every_trainer_option_together_trains_and_runs(tmp_path: Path) -> None:
     row = record.config["settings"]["checkpoints"][0]
     assert row["decision_interval_s"] == 2
     assert row["options"]["neighbor_reward"] == 0.5
+
+
+def test_the_approach_network_trains_and_runs_on_a_larger_grid(tmp_path: Path) -> None:
+    spec = scenario(NetworkLayout.GRID_2X2, DemandName.BALANCED, horizon_s=60, insert_end_s=20)
+    checkpoint = train_grid(
+        spec,
+        tmp_path / "checkpoints",
+        ControllerName.PPO_NEIGHBORS,
+        algorithm_seeds=(TrainSeed(0),),
+        demand_pool=(TrainSeed(0),),
+        total_timesteps=60,
+        n_envs=1,
+        n_steps=60,
+        batch_size=60,
+        decision_interval_s=1,
+        options=GridOptions(
+            neighbor_phase=True,
+            skip_forced=True,
+            lane_cells=True,
+            neighbor_cells=True,
+            lane_speeds=True,
+            approach_net=True,
+        ),
+    )[0]
+    for layout in (NetworkLayout.GRID_2X2, NetworkLayout.GRID_3X3):
+        record = evaluate_controller(
+            ControllerName.PPO_NEIGHBORS,
+            scenario(layout, DemandName.BALANCED, horizon_s=60, insert_end_s=20),
+            (EvalSeed(900_000_000),),
+            checkpoints=(checkpoint,),
+            work_dir=tmp_path / layout.value,
+            allow_transfer=layout is NetworkLayout.GRID_3X3,
+        )
+        assert record.config["settings"]["checkpoints"][0]["options"]["approach_net"] is True
