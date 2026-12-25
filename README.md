@@ -135,7 +135,7 @@ Two further kinds of networks go beyond the 200 m grids with straight traffic:
 - **Any street layout.** Two training runs, scored on twelve layouts from 2x2 to 4x4 lights with streets of 100 to 400 m that were not in the training. Their mean delay is 9% below the best fixed plans on average, and lower in 88 of 96 comparisons. The plan is clearly better on one layout: an uneven 4x4 in rush with perfect drivers, where the networks' mean is 19% higher. See [results/networks/street-layouts.md](results/networks/street-layouts.md).
 - **Turning traffic.** At every light 10% of the cars turn left and 10% turn right. A waiting left turn blocks its lane, and in rush the other controllers jam. Mean delay is 25 to 71% below a max-pressure rule tuned for each case, the strongest opponent, and no car is left unfinished. See [results/networks/turning.md](results/networks/turning.md).
 
-These networks were trained on a fast copy of the simulator. It follows SUMO's source, so it and the training code come in a separate pull request under SUMO's license. Every score here is from SUMO itself, and the scripts named on those pages repeat the scores of the networks. The hand-written opponents run in a separate program that is not in this repository.
+These networks were trained on a fast copy of the simulator. It follows SUMO's source, so it and the training code are in [simulator/](simulator/README.md) under SUMO's license. Every score here is from SUMO itself, and the scripts named on those pages repeat the scores of the networks. The hand-written opponents run in a separate program that is not in this repository.
 
 ## Figures
 
@@ -181,4 +181,4 @@ The reasons for the environment and the update are in [DESIGN.md](DESIGN.md). Th
 
 ## License
 
-This repository is MIT. SUMO itself is EPL-2.0 OR GPL-2.0-or-later. `uv sync` installs the SUMO binaries. This repository does not vendor them.
+This repository is MIT, except the folder [simulator/](simulator/README.md), which is EPL-2.0 because it contains code translated from SUMO. SUMO itself is EPL-2.0 OR GPL-2.0-or-later. `uv sync` installs the SUMO binaries. This repository does not vendor them.
