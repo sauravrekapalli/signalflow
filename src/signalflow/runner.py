@@ -114,6 +114,7 @@ def open_episode(
         seed,
         scenario.insert_end_s,
         routes_path,
+        scenario.imperfect_drivers,
     )
     tripinfo_path = work_dir / "tripinfo.xml"
     command = _base_command(

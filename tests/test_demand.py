@@ -18,6 +18,8 @@ from signalflow.scenarios import (
     departures,
     render_routes,
     scenario,
+    scenario_by_name,
+    write_routes,
 )
 
 _SEED = EvalSeed(900_000_000)
@@ -137,3 +139,21 @@ def test_shifting_demand_changes_direction_during_the_hour(tmp_path: Path) -> No
     assert share_east_west(1100, 2200) == pytest.approx(1 / 2, abs=0.07)
     assert share_east_west(2200, 3300) == pytest.approx(1 / 6, abs=0.05)
     assert len({trip.vehicle_id for trip in drawn}) == len(drawn)
+
+
+def test_imperfect_drivers_change_only_the_vehicle_type(tmp_path: Path) -> None:
+    layout = NetworkLayout.GRID_2X2
+    roads = corridors(build_network(layout, tmp_path / "net.xml"))
+    routes = {}
+    for spec in (
+        scenario_by_name("grid_2x2-balanced"),
+        scenario_by_name("grid_2x2-balanced-imperfect"),
+    ):
+        dest = tmp_path / f"{spec.name}.xml"
+        write_routes(roads, spec.demand, TrainSeed(3), 300, dest, spec.imperfect_drivers)
+        routes[spec.name] = dest.read_text()
+    perfect = routes["grid_2x2-balanced"]
+    assert 'sigma="0" speedDev="0"' in perfect
+    assert routes["grid_2x2-balanced-imperfect"] == perfect.replace(
+        'sigma="0" speedDev="0"', 'sigma="0.5" speedDev="0.1"'
+    )

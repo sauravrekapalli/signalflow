@@ -139,6 +139,8 @@ class Scenario:
     horizon_s: int
     insert_end_s: int
     min_green_s: int = MIN_GREEN_S
+    # SUMO's default drivers, who dawdle and want different speeds, instead of identical ones.
+    imperfect_drivers: bool = False
 
     def __post_init__(self) -> None:
         if type(self.horizon_s) is not int or type(self.insert_end_s) is not int:
@@ -153,9 +155,9 @@ class Scenario:
     @property
     def name(self) -> str:
         name = f"{self.layout.value}-{self.demand.value}"
-        if self.min_green_s == MIN_GREEN_S:
-            return name
-        return f"{name}-green{self.min_green_s}"
+        if self.min_green_s != MIN_GREEN_S:
+            name = f"{name}-green{self.min_green_s}"
+        return f"{name}-imperfect" if self.imperfect_drivers else name
 
 
 @dataclass(frozen=True, slots=True)

@@ -342,6 +342,7 @@ def _identity(
             **(
                 {"min_green_s": scenario.min_green_s} if scenario.min_green_s != MIN_GREEN_S else {}
             ),
+            **({"imperfect_drivers": True} if scenario.imperfect_drivers else {}),
         },
         "seeds": [seed.value for seed in seeds],
         "settings": settings,

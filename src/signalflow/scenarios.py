@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -41,10 +42,17 @@ BALANCED_PROBABILITY = 0.08
 RUSH_EW_PROBABILITY = 0.20
 RUSH_NS_PROBABILITY = 0.04
 
-_VTYPE = (
-    '<vType id="car" accel="2.6" decel="4.5" sigma="0" speedDev="0" '
-    f'length="{VEHICLE_LENGTH_M:g}" minGap="{MIN_GAP_M:g}" maxSpeed="13.89"/>'
-)
+# sigma is how much a driver dawdles, speedDev the spread of the speeds they want.
+_PERFECT = 'sigma="0" speedDev="0"'
+_IMPERFECT = 'sigma="0.5" speedDev="0.1"'
+
+
+def _vtype(imperfect_drivers: bool) -> str:
+    drivers = _IMPERFECT if imperfect_drivers else _PERFECT
+    return (
+        f'<vType id="car" accel="2.6" decel="4.5" {drivers} '
+        f'length="{VEHICLE_LENGTH_M:g}" minGap="{MIN_GAP_M:g}" maxSpeed="13.89"/>'
+    )
 
 
 def probability(demand: DemandName, direction: Direction) -> float:
@@ -144,8 +152,20 @@ def short_green_scenarios() -> tuple[Scenario, ...]:
     )
 
 
+def imperfect_driver_scenarios() -> tuple[Scenario, ...]:
+    """Both versions of the grids with SUMO's default drivers."""
+
+    specs = grid_scenarios() + shifting_scenarios() + short_green_scenarios()
+    return tuple(replace(spec, imperfect_drivers=True) for spec in specs)
+
+
 def scenario_by_name(name: str) -> Scenario:
-    specs = official_scenarios() + shifting_scenarios() + short_green_scenarios()
+    specs = (
+        official_scenarios()
+        + shifting_scenarios()
+        + short_green_scenarios()
+        + imperfect_driver_scenarios()
+    )
     for spec in specs:
         if spec.name == name:
             return spec
@@ -277,8 +297,8 @@ def departures(
     return tuple(vehicles)
 
 
-def render_routes(vehicles: tuple[Departure, ...]) -> str:
-    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<routes>", f"  {_VTYPE}"]
+def render_routes(vehicles: tuple[Departure, ...], imperfect_drivers: bool = False) -> str:
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<routes>", f"  {_vtype(imperfect_drivers)}"]
     for vehicle in vehicles:
         edges = " ".join(vehicle.edges)
         lines.append(
@@ -297,9 +317,10 @@ def write_routes(
     seed: TrainSeed | EvalSeed,
     insert_end_s: int,
     dest: Path,
+    imperfect_drivers: bool = False,
 ) -> tuple[Departure, ...]:
     vehicles = departures(roads, demand, seed, insert_end_s)
-    dest.write_text(render_routes(vehicles))
+    dest.write_text(render_routes(vehicles, imperfect_drivers))
     return vehicles
 
 
