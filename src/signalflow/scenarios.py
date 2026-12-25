@@ -42,17 +42,14 @@ BALANCED_PROBABILITY = 0.08
 RUSH_EW_PROBABILITY = 0.20
 RUSH_NS_PROBABILITY = 0.04
 
-# sigma is how much a driver dawdles, speedDev the spread of the speeds they want.
-_PERFECT = 'sigma="0" speedDev="0"'
-_IMPERFECT = 'sigma="0.5" speedDev="0.1"'
+# SUMO's default drivers: how much they dawdle, and the spread of the speeds they want.
+SUMO_SIGMA = 0.5
+SUMO_SPEED_DEV = 0.1
 
-
-def _vtype(imperfect_drivers: bool) -> str:
-    drivers = _IMPERFECT if imperfect_drivers else _PERFECT
-    return (
-        f'<vType id="car" accel="2.6" decel="4.5" {drivers} '
-        f'length="{VEHICLE_LENGTH_M:g}" minGap="{MIN_GAP_M:g}" maxSpeed="13.89"/>'
-    )
+_VTYPE = (
+    '<vType id="car" accel="2.6" decel="4.5" sigma="{sigma:g}" speedDev="{speed_dev:g}" '
+    f'length="{VEHICLE_LENGTH_M:g}" minGap="{MIN_GAP_M:g}" maxSpeed="13.89"/>'
+)
 
 
 def probability(demand: DemandName, direction: Direction) -> float:
@@ -297,8 +294,11 @@ def departures(
     return tuple(vehicles)
 
 
-def render_routes(vehicles: tuple[Departure, ...], imperfect_drivers: bool = False) -> str:
-    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<routes>", f"  {_vtype(imperfect_drivers)}"]
+def render_routes(
+    vehicles: tuple[Departure, ...], sigma: float = 0.0, speed_dev: float = 0.0
+) -> str:
+    vehicle_type = _VTYPE.format(sigma=sigma, speed_dev=speed_dev)
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<routes>", f"  {vehicle_type}"]
     for vehicle in vehicles:
         edges = " ".join(vehicle.edges)
         lines.append(
@@ -320,7 +320,8 @@ def write_routes(
     imperfect_drivers: bool = False,
 ) -> tuple[Departure, ...]:
     vehicles = departures(roads, demand, seed, insert_end_s)
-    dest.write_text(render_routes(vehicles, imperfect_drivers))
+    drivers = (SUMO_SIGMA, SUMO_SPEED_DEV) if imperfect_drivers else (0.0, 0.0)
+    dest.write_text(render_routes(vehicles, *drivers))
     return vehicles
 
 
