@@ -2,6 +2,7 @@
 
 The seeds sit inside the training range but outside the 20-seed training pool,
 so a trainer change is kept or dropped without reading the held-out seeds.
+``--held-out`` scores those instead. Use it once, when nothing will change anymore.
 
 A source is a checkpoint directory, a .pt file, a ``fixed_`` controller, or
 ``best_plan``: the best fixed plan known for the scenario, from
@@ -18,7 +19,8 @@ import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from signalflow.domain import ControllerName, TrainSeed
+from signalflow.domain import ControllerName, EvalSeed, TrainSeed
+from signalflow.evaluate import HELDOUT_SEEDS
 from signalflow.metrics import summarize
 from signalflow.scenarios import scenario_by_name
 
@@ -37,7 +39,7 @@ def _best_plan(name: str):
     )
 
 
-def _score(job: tuple[str, str, int]) -> tuple[str, float, float]:
+def _score(job: tuple[str, str, TrainSeed | EvalSeed]) -> tuple[str, float, float]:
     name, source, seed = job
     spec = scenario_by_name(name)
     with tempfile.TemporaryDirectory(prefix="signalflow-validate-") as directory:
@@ -46,12 +48,11 @@ def _score(job: tuple[str, str, int]) -> tuple[str, float, float]:
             from signalflow.control import run_controlled
             from signalflow.evaluate import make_controller
 
-            demand = TrainSeed(seed)
             if source == "best_plan":
                 controller = _best_plan(name)
             else:
-                controller = make_controller(ControllerName(source), spec, demand)
-            trips = run_controlled(spec, demand, work, controller)
+                controller = make_controller(ControllerName(source), spec, seed)
+            trips = run_controlled(spec, seed, work, controller)
         else:
             from signalflow.ppo_grid import GridPolicy, run_grid_episode
             from signalflow.scenarios import junction_ids
@@ -62,12 +63,10 @@ def _score(job: tuple[str, str, int]) -> tuple[str, float, float]:
             agents = junction_ids(spec.layout)
             if policy.agents != agents:
                 policy = policy.remount(agents)
-            trips = run_grid_episode(
-                policy, spec, TrainSeed(seed), work, decision_interval_s=interval
-            )
+            trips = run_grid_episode(policy, spec, seed, work, decision_interval_s=interval)
     metrics = summarize(trips)
     if metrics.mean_time_loss_s is None or metrics.p95_time_loss_s is None:
-        raise RuntimeError(f"{source} left trips unfinished on {name} seed {seed}")
+        raise RuntimeError(f"{source} left trips unfinished on {name} seed {seed.value}")
     return source, metrics.mean_time_loss_s, metrics.p95_time_loss_s
 
 
@@ -76,6 +75,7 @@ def main() -> None:
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--first-seed", type=int, default=100, help="First of ten demand seeds.")
+    parser.add_argument("--held-out", action="store_true", help="Score the held-out seeds.")
     parser.add_argument(
         "sources",
         nargs="+",
@@ -89,11 +89,10 @@ def main() -> None:
         if not found:
             parser.error(f"no checkpoints in {source}")
         groups[source] = found
+    first = args.first_seed
+    seeds = HELDOUT_SEEDS if args.held_out else [TrainSeed(first + k) for k in range(10)]
     jobs = [
-        (args.scenario, item, seed)
-        for items in groups.values()
-        for item in items
-        for seed in range(args.first_seed, args.first_seed + 10)
+        (args.scenario, item, seed) for items in groups.values() for item in items for seed in seeds
     ]
     scores: dict[str, list[tuple[float, float]]] = {}
     with ProcessPoolExecutor(max_workers=args.workers) as pool:

@@ -60,7 +60,7 @@ This is a second benchmark, not better learning. In rush the shorter minimum hel
 
 ## What this does not show
 
-- The networks were trained on straight traffic and 200 m streets. On 300 m and 400 m streets with perfect drivers, fixed plans tuned for those streets are clearly better.
+- The networks were trained on straight traffic and 200 m streets. On 300 m and 400 m streets with perfect drivers, fixed plans tuned for those streets are clearly better. [Another network](street-layouts.md) handles those.
 - Most of the gain over the earlier grid policies comes from seeing the position of every car near a light instead of a count per road, and from far more simulated training.
 - The networks were trained on a fast copy of the simulator. It follows SUMO's source, so it and the training code come in a separate pull request under SUMO's license. The scores can be repeated without it.
 

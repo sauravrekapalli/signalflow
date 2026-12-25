@@ -16,7 +16,8 @@ from pathlib import Path
 
 from signalflow.approach_control import build_street_grid
 from signalflow.controllers import FixedPlanController
-from signalflow.domain import YELLOW_S, DemandName, TrainSeed
+from signalflow.domain import YELLOW_S, DemandName, EvalSeed, TrainSeed
+from signalflow.evaluate import HELDOUT_SEEDS
 from signalflow.scenarios import (
     OFFICIAL_HORIZON_S,
     OFFICIAL_INSERT_END_S,
@@ -82,16 +83,14 @@ def _plan(layout: dict, scenario: str) -> FixedPlanController:
     )
 
 
-def _score(job: tuple[str, str, str, str, int]) -> HourScore:
+def _score(job: tuple[str, str, str, str, TrainSeed | EvalSeed]) -> HourScore:
     source, name, demand, drivers, seed = job
     layout = json.loads(LAYOUTS.read_text())["layouts"][name]
     ew, ns = layout["ew"], layout["ns"]
     with tempfile.TemporaryDirectory(prefix="signalflow-streets-") as directory:
         work = Path(directory)
         net_path = build_street_grid(ew[0], ns[0], work / "net.xml", _streets(ew, ns))
-        cars = departures(
-            corridors(net_path), DemandName(demand), TrainSeed(seed), OFFICIAL_INSERT_END_S
-        )
+        cars = departures(corridors(net_path), DemandName(demand), seed, OFFICIAL_INSERT_END_S)
         scenario = demand if drivers == "perfect" else f"{demand}-{drivers}"
         plan = source == "best_plan"
         controller = _plan(layout, scenario) if plan else StreetPolicy.load(Path(source))
@@ -100,7 +99,7 @@ def _score(job: tuple[str, str, str, str, int]) -> HourScore:
             cars,
             controller,
             work / "run",
-            seed=seed,
+            seed=seed.value,
             horizon_s=OFFICIAL_HORIZON_S,
             drivers=_DRIVERS[drivers],
         )
@@ -115,7 +114,9 @@ def main() -> None:
     parser.add_argument("--seeds", type=int, nargs="+", default=VALIDATION_SEEDS)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("sources", nargs="+", help='Network files, or "best_plan".')
+    parser.add_argument("--held-out", action="store_true", help="Score the held-out seeds.")
     args = parser.parse_args()
+    seeds = HELDOUT_SEEDS if args.held_out else [TrainSeed(seed) for seed in args.seeds]
     groups = [
         (source, name, demand, drivers)
         for name in args.layout or layouts
@@ -123,11 +124,11 @@ def main() -> None:
         for drivers in args.drivers or _DRIVERS
         for source in args.sources
     ]
-    jobs = [(*group, seed) for group in groups for seed in args.seeds]
+    jobs = [(*group, seed) for group in groups for seed in seeds]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         scores = pool.map(_score, jobs)
         for source, name, demand, drivers in groups:
-            rows = [next(scores) for _seed in args.seeds]
+            rows = [next(scores) for _seed in seeds]
             print(
                 f"{name}, {demand}, {drivers}: {source}"
                 f" mean={statistics.mean(r.mean_delay_s for r in rows):.3f}"
