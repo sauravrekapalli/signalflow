@@ -1,0 +1,72 @@
+{
+  "algorithm": "ppo_neighbors",
+  "algorithm_seed": 3,
+  "comparison_training": {
+    "H": [
+      60,
+      90
+    ],
+    "N": "2,3",
+    "batch": 2048,
+    "demand": "balanced,rush_ew,shifting",
+    "dev": 64,
+    "dev3": 24,
+    "ema": 0.998,
+    "eps": 0.02,
+    "final": 1,
+    "focus": [
+      -2.5,
+      3.5,
+      0.1
+    ],
+    "hidden": null,
+    "init": "cloud_final/fast-seed-3.pt",
+    "iters": 16,
+    "keep": 10,
+    "lr": 0.0004,
+    "lr_end": 4e-05,
+    "n": 100000.0,
+    "name": "slow-3",
+    "p": 0.15,
+    "passes": 2.0,
+    "seed": 53,
+    "share": [
+      0.4,
+      1.0
+    ],
+    "speeds": 1,
+    "threads": 4,
+    "warm": 0.0,
+    "wd": 0.0,
+    "which": "final"
+  },
+  "decision_interval_s": 1,
+  "demand_pool": [],
+  "hyperparameters": {
+    "neighbors": true,
+    "net_arch": [
+      64,
+      128
+    ],
+    "reward": "time_loss",
+    "shared": true
+  },
+  "neighbors": true,
+  "observation_dim": 501,
+  "options": {
+    "approach_net": true,
+    "grid_critic": false,
+    "lane_cells": true,
+    "lane_speeds": true,
+    "neighbor_cells": true,
+    "neighbor_phase": true,
+    "neighbor_reward": 0.5,
+    "skip_forced": true
+  },
+  "scenario": "grid_2x2-balanced-green7",
+  "schema": 1,
+  "shared": true,
+  "source": "slow-3.pt",
+  "total_timesteps": 0,
+  "trained_on": "fast copy, balanced, rush and shifting demand"
+}
