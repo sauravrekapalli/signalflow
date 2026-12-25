@@ -20,6 +20,8 @@ On the grid, an agent's reward is the time loss on the lanes it owns during that
 
 Grid training divides the reward by a running standard deviation of the discounted return. It does not subtract the mean. The scaled reward is clipped at 10. Held-out scores stay in seconds of tripinfo timeLoss. The single-intersection trainer leaves its reward in seconds.
 
+The grid scenarios also exist in a second version, in which a green may end after 7 s instead of 10 s. Its names end in `-green7`, for example `grid_3x3-rush_ew-green7`, and it has its own fixed plans. Compare scores only within one version, because in rush the shorter minimum helps fixed plans as much as learned policies.
+
 ## Results
 
 ### Single intersection

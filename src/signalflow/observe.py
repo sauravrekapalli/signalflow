@@ -16,6 +16,7 @@ import numpy as np
 
 from signalflow.domain import (
     MAX_GREEN_S,
+    MIN_GREEN_S,
     Changing,
     Direction,
     GreenPhase,
@@ -115,6 +116,7 @@ def observation_vector(
     density: tuple[float, ...],
     queue: tuple[float, ...],
     horizon_s: int = 1,
+    min_green_s: int = MIN_GREEN_S,
 ) -> np.ndarray:
     """Float32 vector in ``[0, 1]`` for one intersection.
 
@@ -141,7 +143,7 @@ def observation_vector(
     values = [
         1.0 if phase is GreenPhase.NS else 0.0,
         1.0 if phase is GreenPhase.EW else 0.0,
-        1.0 if min_green_open(state, horizon_s) else 0.0,
+        1.0 if min_green_open(state, horizon_s, min_green_s) else 0.0,
         transitioning,
         *density,
         *queue,

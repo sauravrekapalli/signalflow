@@ -9,6 +9,8 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from signalflow.domain import (
+    MIN_GREEN_S,
+    SHORT_MIN_GREEN_S,
     YELLOW_S,
     Corridor,
     DemandName,
@@ -97,12 +99,14 @@ def scenario(
     *,
     horizon_s: int = OFFICIAL_HORIZON_S,
     insert_end_s: int = OFFICIAL_INSERT_END_S,
+    min_green_s: int = MIN_GREEN_S,
 ) -> Scenario:
     return Scenario(
         layout=layout,
         demand=demand,
         horizon_s=horizon_s,
         insert_end_s=insert_end_s,
+        min_green_s=min_green_s,
     )
 
 
@@ -131,8 +135,17 @@ def shifting_scenarios() -> tuple[Scenario, ...]:
     return tuple(scenario(layout, DemandName.SHIFTING) for layout in layouts)
 
 
+def short_green_scenarios() -> tuple[Scenario, ...]:
+    """The grids again, for the version in which a green may end after 7 s."""
+
+    return tuple(
+        scenario(spec.layout, spec.demand, min_green_s=SHORT_MIN_GREEN_S)
+        for spec in grid_scenarios() + shifting_scenarios()
+    )
+
+
 def scenario_by_name(name: str) -> Scenario:
-    specs = official_scenarios() + shifting_scenarios()
+    specs = official_scenarios() + shifting_scenarios() + short_green_scenarios()
     for spec in specs:
         if spec.name == name:
             return spec

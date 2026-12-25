@@ -6,15 +6,22 @@ from signalflow.control import signal_trace
 from signalflow.controllers import (
     FixedPlan,
     FixedPlanController,
+    GridPlan,
     MaxPressureController,
     RandomController,
     SwitchingPlanController,
     choose_phase,
 )
-from signalflow.domain import DemandName, GreenPhase, NetworkLayout, TrainSeed
+from signalflow.domain import (
+    SHORT_MIN_GREEN_S,
+    DemandName,
+    GreenPhase,
+    NetworkLayout,
+    TrainSeed,
+)
 from signalflow.junctions import approach_lanes, through_movements
 from signalflow.scenarios import build_network, scenario
-from signalflow.signals import schedule
+from signalflow.signals import NS_GREEN, NS_YELLOW, schedule
 from signalflow.tuned_plans import switching_plans
 
 _NS = GreenPhase.NS
@@ -98,6 +105,33 @@ def test_grid_offsets_show_up_on_the_live_signals(tmp_path: Path) -> None:
     )
     for tls_id in ("A0", "A1", "B0", "B1"):
         assert shown[tls_id] == schedule(10, 12, plan.offset_for(tls_id), seconds)
+
+
+def test_a_grid_plan_times_every_junction_on_its_own(tmp_path: Path) -> None:
+    plan = GridPlan(32, (7, 8, 17, 12), (0, 16, 5, 20))
+    seconds = 70
+    shown = signal_trace(
+        FixedPlanController(plan),
+        NetworkLayout.GRID_2X2,
+        seconds,
+        tmp_path / "grid",
+        min_green_s=SHORT_MIN_GREEN_S,
+    )
+    assert shown["A0"][:8] == (NS_GREEN,) * 7 + (NS_YELLOW,)
+    timings = {"A0": (7, 17, 0), "A1": (8, 16, 16), "B0": (17, 7, 5), "B1": (12, 12, 20)}
+    for tls_id, (ns_green_s, ew_green_s, offset_s) in timings.items():
+        assert shown[tls_id] == schedule(ns_green_s, ew_green_s, offset_s, seconds)
+
+
+def test_a_grid_plan_needs_legal_greens_and_a_square_grid() -> None:
+    with pytest.raises(ValueError):
+        GridPlan(32, (6, 7, 7, 7), (0, 0, 0, 0))
+    with pytest.raises(ValueError):
+        GridPlan(32, (7, 7, 7, 18), (0, 0, 0, 0))
+    with pytest.raises(ValueError):
+        GridPlan(32, (7, 7, 7), (0, 0, 0))
+    with pytest.raises(ValueError):
+        GridPlan(32, (7, 7, 7, 7), (0, 0, 0, 0)).timing_for("C0")
 
 
 def test_max_pressure_starts_on_north_south() -> None:

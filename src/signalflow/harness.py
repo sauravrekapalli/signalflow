@@ -338,6 +338,10 @@ def _identity(
             "insert_end_s": scenario.insert_end_s,
             "layout": scenario.layout.value,
             "rates": rate_rows(scenario),
+            # Named only when it is not the first version's, whose recorded hashes stay valid.
+            **(
+                {"min_green_s": scenario.min_green_s} if scenario.min_green_s != MIN_GREEN_S else {}
+            ),
         },
         "seeds": [seed.value for seed in seeds],
         "settings": settings,
@@ -358,14 +362,14 @@ def _baseline_settings(kind: ControllerName, scenario: Scenario) -> dict[str, An
         return {
             "rule": "through_halting_difference",
             "tie": "keep_current",
-            "min_green_s": MIN_GREEN_S,
+            "min_green_s": scenario.min_green_s,
             "max_green_s": MAX_GREEN_S,
             "yellow_s": YELLOW_S,
         }
     if kind is ControllerName.RANDOM:
         return {
             "draw": "one_bernoulli_per_second",
-            "min_green_s": MIN_GREEN_S,
+            "min_green_s": scenario.min_green_s,
             "max_green_s": MAX_GREEN_S,
             "yellow_s": YELLOW_S,
         }

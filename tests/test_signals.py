@@ -1,7 +1,14 @@
 import pytest
 
 from signalflow.controllers import FixedPlan
-from signalflow.domain import MAX_GREEN_S, YELLOW_S, Changing, GreenPhase, Serving
+from signalflow.domain import (
+    MAX_GREEN_S,
+    SHORT_MIN_GREEN_S,
+    YELLOW_S,
+    Changing,
+    GreenPhase,
+    Serving,
+)
 from signalflow.signals import (
     EW_GREEN,
     EW_YELLOW,
@@ -49,6 +56,14 @@ def test_min_green_blocks_an_early_switch() -> None:
         assert isinstance(state, Serving)
         assert state.phase is _NS
     assert advance(state, _EW) == Changing(_NS, _EW, YELLOW_S)
+
+
+def test_the_shorter_minimum_opens_the_switch_after_seven_seconds() -> None:
+    state = Serving(_NS, 0)
+    for _ in range(6):
+        state = advance(state, _EW, SHORT_MIN_GREEN_S)
+        assert isinstance(state, Serving)
+    assert advance(state, _EW, SHORT_MIN_GREEN_S) == Changing(_NS, _EW, YELLOW_S)
 
 
 def test_yellow_runs_to_its_destination_when_the_request_flips() -> None:

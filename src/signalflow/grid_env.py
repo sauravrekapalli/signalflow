@@ -248,7 +248,9 @@ class GridEnv(gym.Env):
         self._traci.simulationStep()
         self._add_time_loss(loss)
         for agent in self.agents:
-            self._states[agent] = advance(self._states[agent], requested[agent])
+            self._states[agent] = advance(
+                self._states[agent], requested[agent], self._scenario.min_green_s
+            )
         self._time = int(self._traci.simulation.getTime())
 
     def _vehicle_variables(self) -> tuple[int, int, int, int]:
@@ -367,6 +369,7 @@ class GridEnv(gym.Env):
             tuple(density),
             tuple(queue),
             horizon_s=self._decision_interval_s,
+            min_green_s=self._scenario.min_green_s,
         )
         return vector, tuple(queue)
 

@@ -7,6 +7,8 @@ import torch
 
 from signalflow.domain import (
     MAX_GREEN_S,
+    MIN_GREEN_S,
+    SHORT_MIN_GREEN_S,
     DemandName,
     Direction,
     EvalSeed,
@@ -22,6 +24,7 @@ from signalflow.observe import (
     CELL_OBS_DIM,
     GREEN_ELAPSED,
     GRID_OBS_DIM,
+    IN_TRANSITION,
     MIN_GREEN,
     N_CELLS,
     N_STREET_CELLS,
@@ -144,6 +147,30 @@ def test_the_switch_decision_changes_the_action(tmp_path: Path) -> None:
     queued[QUEUE_START : QUEUE_START + 4] = 1.0
     queues = _policy_reading(QUEUE_START)
     assert queues.action("A0", quiet) != queues.action("A0", queued)
+
+
+@pytest.mark.parametrize("min_green_s", [MIN_GREEN_S, SHORT_MIN_GREEN_S])
+def test_a_green_can_end_after_the_minimum_of_its_scenario(
+    tmp_path: Path, min_green_s: int
+) -> None:
+    spec = scenario(
+        NetworkLayout.GRID_2X2,
+        DemandName.BALANCED,
+        horizon_s=30,
+        insert_end_s=10,
+        min_green_s=min_green_s,
+    )
+    env = GridEnv(spec, decision_interval_s=1, neighbors=False, work_dir=tmp_path / "rule")
+    seen = []
+    try:
+        observed, _info = env.reset(seed=0, options={"demand_seed": TrainSeed(0)})
+        for _ in range(min_green_s + 1):
+            seen.append(observed["A0"])
+            observed, *_rest = env.step({agent: 1 for agent in env.agents})
+    finally:
+        env.close()
+    assert [row[MIN_GREEN] for row in seen[:-1]] == [0.0] * (min_green_s - 1) + [1.0]
+    assert [row[IN_TRANSITION] for row in seen] == [0.0] * min_green_s + [1.0]
 
 
 def test_every_lane_has_one_owner(tmp_path: Path) -> None:

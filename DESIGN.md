@@ -195,6 +195,14 @@ The first 2x2 search picked the split at offset 0 and then searched offsets on t
 
 The offset parameterization is one number per axis, not four free offsets. Column B adds the east-west offset. Row 1 adds the north-south offset. `B1` adds both. A positive offset moves that junction's clock ahead, so its green starts earlier. A negative east-west offset delays column B, which is the direction an eastbound vehicle travels. The search tried both signs.
 
+### The second version: greens from 7 s
+
+The grid scenarios exist twice. In the first version a green lasts at least 10 s. In the second it may end after 7 s, and the scenario names end in `-green7`. Everything else is the same. The first version stays the main one, and its results, plans, and hashes do not change.
+
+The minimum matters because the lights are 14 to 15 s of driving apart, so a green wave in both directions needs a cycle of about 30 s. Two yellows and a 10 s green for the light street leave 12 s for the busy one. The minimum belongs to the scenario (`Scenario.min_green_s`), and the state machine and the min-green flag of the observation both read it from there.
+
+A score from one version says nothing about the other. In rush the shorter minimum helps a fixed plan as much as a learned policy, so each version is compared only with plans tuned for it. The plans of the second version are a `GridPlan`, one cycle with a split and an offset for every junction, because in balanced demand on the 3x3 the best plan with one split for all junctions is about 5% slower.
+
 ### The single-intersection environment
 
 `SignalEnv` is a Gymnasium environment for the one-signal network. It rejects the 2x2. The grid controllers already run one request per junction id inside `control.py`. A later multi-agent environment can keep a `Serving` or `Changing` per junction, call `observation_vector` per junction, and append the neighbor queues. Those neighbor features are not in the vector yet. Building that wrapper now would be the coordination experiment, which is a later milestone.
