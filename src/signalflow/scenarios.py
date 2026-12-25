@@ -219,7 +219,7 @@ def road_lane_count(net_path: Path) -> int:
 
 
 def corridors(net_path: Path) -> tuple[Corridor, ...]:
-    """Pair each fringe entrance with the straight exit on the same road."""
+    """The straight road from each fringe entrance to the other side."""
 
     sumolib = _sumolib()
     net = sumolib.net.readNet(str(net_path))
@@ -228,10 +228,9 @@ def corridors(net_path: Path) -> tuple[Corridor, ...]:
         if edge.getFromNode().getType() != "dead_end":
             continue
         direction = _travel_direction(edge)
-        exit_edge = _straight_exit(net, edge, direction)
-        path, _cost = net.getShortestPath(edge, exit_edge)
-        if not path:
-            raise RuntimeError(f"no route from {edge.getID()} to {exit_edge.getID()}")
+        path = [edge]
+        while path[-1].getToNode().getType() != "dead_end":
+            path.append(_straight_on(path[-1]))
         found.append(
             Corridor(
                 direction=direction,
@@ -342,25 +341,13 @@ def _travel_direction(edge) -> Direction:
     return Direction.NORTH if dy > 0 else Direction.SOUTH
 
 
-def _straight_exit(net, entry, direction: Direction):
-    to_x, to_y = entry.getToNode().getCoord()
-    matches = []
-    for candidate in net.getEdges():
-        if candidate.getToNode().getType() != "dead_end":
-            continue
-        origin_x, origin_y = candidate.getFromNode().getCoord()
-        dest_x, dest_y = candidate.getToNode().getCoord()
-        dx = dest_x - origin_x
-        dy = dest_y - origin_y
-        same_line = (
-            (direction is Direction.EAST and dx > 0 and abs(origin_y - to_y) < 1e-6)
-            or (direction is Direction.WEST and dx < 0 and abs(origin_y - to_y) < 1e-6)
-            or (direction is Direction.NORTH and dy > 0 and abs(origin_x - to_x) < 1e-6)
-            or (direction is Direction.SOUTH and dy < 0 and abs(origin_x - to_x) < 1e-6)
-        )
-        if same_line:
-            matches.append(candidate)
-    if len(matches) != 1:
-        ids = [edge.getID() for edge in matches]
-        raise RuntimeError(f"expected one straight exit from {entry.getID()}, found {ids}")
-    return matches[0]
+def _straight_on(edge):
+    following = [
+        after
+        for after, links in edge.getOutgoing().items()
+        if any(link.getDirection() == "s" for link in links)
+    ]
+    if len(following) != 1:
+        ids = [after.getID() for after in following]
+        raise RuntimeError(f"expected one way straight on from {edge.getID()}, found {ids}")
+    return following[0]

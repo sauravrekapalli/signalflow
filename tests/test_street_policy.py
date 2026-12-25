@@ -48,6 +48,13 @@ def test_a_street_can_be_longer_or_shorter_than_the_map_shows(net: Path) -> None
     assert _stop_gaps(Corridors(plain), "A0", Direction.EAST) == [300]
 
 
+def test_cars_go_straight_on_even_where_a_detour_is_shorter(tmp_path: Path) -> None:
+    streets = {"A0B0": 400, "B0A0": 400}
+    net = build_street_grid([100, 100, 100], [100, 100, 100], tmp_path / "net.xml", streets)
+    (road,) = (road for road in corridors(net) if road.entry_edge == "left0A0")
+    assert road.edges == ("left0A0", "A0B0", "B0right0")
+
+
 def test_flow_counts_cars_that_enter_a_street(roads: Corridors) -> None:
     corridor, _ = roads.place["A0", Direction.EAST]
     lane_of = {place: lane for lane, place in roads.lanes.items()}
