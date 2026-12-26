@@ -58,6 +58,8 @@ uv run bash simulator/turning/train.sh 0
 
 The first takes about 2 hours, the second 75 minutes and the third 2 hours 30 minutes. All three start with PPO and continue with simulated comparisons: at a light that may change, both choices are simulated from the same moment with the same cars, and the network learns which one cost less time.
 
+They can also run on GitHub's machines, one for each seed, which is free while the repository is public. On the Actions page choose Train, then "Run workflow", and pick the networks and the seeds. The networks and logs are at the bottom of the run's page when it ends. `streets` trains `green10` first.
+
 The full trainings were not run again from this folder. The scripts were tried with very short runs, and the export steps reproduce the committed networks exactly from the original training files. The results reported for the networks are from SUMO, see [results/networks](../results/networks/README.md).
 
 ## Lookahead
