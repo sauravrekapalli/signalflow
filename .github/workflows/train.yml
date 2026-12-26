@@ -2,33 +2,23 @@ name: Train
 
 # Trains networks with the scripts in simulator/, one machine per seed. See simulator/README.md.
 on:
-  workflow_dispatch:
-    inputs:
-      network:
-        description: Which networks to train
-        type: choice
-        options: [turning, green10, green7, streets]
-      seeds:
-        description: Training seeds, separated by commas
-        default: "0,1,2,3,4"
-      short:
-        description: Only try the scripts (a few minutes, the networks are not useful)
-        type: boolean
-        default: false
+  push:
+    branches: [claude/free-training-trial]
 
 permissions:
   contents: read
 
 jobs:
   train:
-    name: ${{ inputs.network }} seed ${{ matrix.seed }}
+    name: ${{ matrix.network }} seed ${{ matrix.seed }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        seed: ${{ fromJSON(format('[{0}]', inputs.seeds)) }}
+        network: [turning, streets, green7]
+        seed: ${{ fromJSON(format('[{0}]', '0')) }}
     env:
-      NETWORK: ${{ inputs.network }}
+      NETWORK: ${{ matrix.network }}
       SEED: ${{ matrix.seed }}
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +29,6 @@ jobs:
       - name: Install the locked environment
         run: uv sync --frozen
       - name: Shorten the training
-        if: inputs.short
         run: printf '%s\n' PPO_ITERS=8 PPO_SECONDS=230400 ROUNDS=2 SLOW_ROUNDS=1 >> "$GITHUB_ENV"
       - name: Train
         timeout-minutes: 340 # GitHub stops a job after 6 hours. This leaves time to upload the files
@@ -59,7 +48,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: ${{ inputs.network }}-seed-${{ matrix.seed }}
+          name: ${{ matrix.network }}-seed-${{ matrix.seed }}
           path: |
             simulator/*/runs
             simulator/*/logs
