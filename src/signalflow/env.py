@@ -172,7 +172,7 @@ class SignalEnv(gym.Env):
                 raise RuntimeError(f"SUMO showed {actual}, expected {shown}")
             self._last_ryg = actual
             self._traci.simulationStep()
-            self._state = advance(self._state, requested)
+            self._state = advance(self._state, requested, self._scenario.min_green_s)
         else:
             # Read the string SUMO is about to show, step, then build the state
             # from the string that is showing afterwards. No set call.
@@ -194,7 +194,12 @@ class SignalEnv(gym.Env):
             halting = int(self._traci.lane.getLastStepHaltingNumber(lane_id))
             density.append(occupancy(vehicles, length_m))
             queue.append(occupancy(halting, length_m))
-        return observation_vector(self._state, tuple(density), tuple(queue))
+        return observation_vector(
+            self._state,
+            tuple(density),
+            tuple(queue),
+            min_green_s=self._scenario.min_green_s,
+        )
 
     def _waiting_sum(self) -> float:
         return float(

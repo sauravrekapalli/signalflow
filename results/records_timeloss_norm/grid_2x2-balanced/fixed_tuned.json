@@ -34,21 +34,21 @@
       900000004
     ],
     "settings": {
-      "ew_green_s": 30,
-      "ew_offset_s": 0,
-      "ns_green_s": 30,
-      "ns_offset_s": 0,
+      "ew_green_s": 10,
+      "ew_offset_s": 14,
+      "ns_green_s": 10,
+      "ns_offset_s": 14,
       "yellow_s": 4
     },
     "sumo": "1.29.0"
   },
-  "config_hash": "346ae1f83cfeb5c2",
+  "config_hash": "8bca5554b9371492",
   "controller": "fixed_tuned",
-  "git_commit": "07016f3a92f75ea39cb2ca3640d48ed4d93c93aa",
+  "git_commit": "742c3b5b70ee730a9b76ef230e8466357c918e67",
   "per_seed": [
     {
-      "mean_time_loss_s": 19.27922065270336,
-      "p95_time_loss_s": 37.75,
+      "mean_time_loss_s": 7.777661958110082,
+      "p95_time_loss_s": 17.83,
       "removed": 0,
       "seed": 900000000,
       "teleports": 0,
@@ -56,8 +56,8 @@
       "unfinished": 0
     },
     {
-      "mean_time_loss_s": 19.432644391408115,
-      "p95_time_loss_s": 37.37,
+      "mean_time_loss_s": 7.605799522673031,
+      "p95_time_loss_s": 17.75,
       "removed": 0,
       "seed": 900000001,
       "teleports": 0,
@@ -65,8 +65,8 @@
       "unfinished": 0
     },
     {
-      "mean_time_loss_s": 19.73550797266515,
-      "p95_time_loss_s": 37.75,
+      "mean_time_loss_s": 7.886441913439635,
+      "p95_time_loss_s": 18.75,
       "removed": 0,
       "seed": 900000002,
       "teleports": 0,
@@ -74,8 +74,8 @@
       "unfinished": 0
     },
     {
-      "mean_time_loss_s": 20.08850873053327,
-      "p95_time_loss_s": 37.75,
+      "mean_time_loss_s": 7.316205757432751,
+      "p95_time_loss_s": 17.75,
       "removed": 0,
       "seed": 900000003,
       "teleports": 0,
@@ -83,8 +83,8 @@
       "unfinished": 0
     },
     {
-      "mean_time_loss_s": 19.824663187855787,
-      "p95_time_loss_s": 37.45,
+      "mean_time_loss_s": 7.767163187855788,
+      "p95_time_loss_s": 18.75,
       "removed": 0,
       "seed": 900000004,
       "teleports": 0,
@@ -103,15 +103,15 @@
     900000004
   ],
   "summary": {
-    "ci95_high_s": 20.070726298851454,
-    "ci95_low_s": 19.27349167521482,
-    "mean_p95_time_loss_s": 37.614,
+    "ci95_high_s": 7.946282618759804,
+    "ci95_low_s": 7.39502631704471,
+    "mean_p95_time_loss_s": 18.166,
     "mean_throughput": 2114.0,
-    "mean_time_loss_s": 19.672108987033138,
+    "mean_time_loss_s": 7.670654467902257,
     "n": 5,
     "over": "demand_seeds",
-    "std_p95_time_loss_s": 0.18836135484753788,
+    "std_p95_time_loss_s": 0.534116092249616,
     "std_throughput": 51.73006862551025,
-    "std_time_loss_s": 0.32108624143875497
+    "std_time_loss_s": 0.2220184732817153
   }
 }

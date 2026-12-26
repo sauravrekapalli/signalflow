@@ -19,16 +19,41 @@ EVAL_SEED_START = 900_000_000
 MIN_GREEN_S = 10
 MAX_GREEN_S = 60
 YELLOW_S = 4
+# The minimum green of the benchmark's second version. The first keeps MIN_GREEN_S.
+SHORT_MIN_GREEN_S = 7
 
 
 class NetworkLayout(Enum):
     SINGLE = "single"
     GRID_2X2 = "grid_2x2"
+    GRID_3X3 = "grid_3x3"
+
+    @property
+    def grid_size(self) -> tuple[int, int]:
+        """Junction columns and rows. SINGLE is 1x1 for netgenerate."""
+
+        if self is NetworkLayout.SINGLE:
+            return (1, 1)
+        if self is NetworkLayout.GRID_2X2:
+            return (2, 2)
+        if self is NetworkLayout.GRID_3X3:
+            return (3, 3)
+        raise AssertionError(self)
+
+    @property
+    def is_grid(self) -> bool:
+        """True when more than one junction shares the network."""
+
+        columns, rows = self.grid_size
+        return columns * rows > 1
 
 
 class DemandName(Enum):
     BALANCED = "balanced"
     RUSH_EW = "rush_ew"
+    RUSH_NS = "rush_ns"
+    # East-west rush, then balanced, then north-south rush, a third of the hour each.
+    SHIFTING = "shifting"
 
 
 class Direction(Enum):
@@ -43,6 +68,7 @@ class Direction(Enum):
 class ControllerName(Enum):
     FIXED_TIME = "fixed_time"
     FIXED_TUNED = "fixed_tuned"
+    FIXED_SWITCHING = "fixed_switching"
     MAX_PRESSURE = "max_pressure"
     RANDOM = "random"
     PPO = "ppo"
@@ -112,6 +138,9 @@ class Scenario:
     demand: DemandName
     horizon_s: int
     insert_end_s: int
+    min_green_s: int = MIN_GREEN_S
+    # SUMO's default drivers, who dawdle and want different speeds, instead of identical ones.
+    imperfect_drivers: bool = False
 
     def __post_init__(self) -> None:
         if type(self.horizon_s) is not int or type(self.insert_end_s) is not int:
@@ -120,10 +149,15 @@ class Scenario:
             raise ValueError("horizon_s must be positive")
         if self.insert_end_s < 0 or self.insert_end_s > self.horizon_s:
             raise ValueError("insert_end_s must be in [0, horizon_s]")
+        if self.min_green_s not in (MIN_GREEN_S, SHORT_MIN_GREEN_S):
+            raise ValueError(f"min_green_s must be {MIN_GREEN_S} or {SHORT_MIN_GREEN_S}")
 
     @property
     def name(self) -> str:
-        return f"{self.layout.value}-{self.demand.value}"
+        name = f"{self.layout.value}-{self.demand.value}"
+        if self.min_green_s != MIN_GREEN_S:
+            name = f"{name}-green{self.min_green_s}"
+        return f"{name}-imperfect" if self.imperfect_drivers else name
 
 
 @dataclass(frozen=True, slots=True)

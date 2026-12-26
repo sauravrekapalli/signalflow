@@ -1,12 +1,19 @@
 """The waiting-time reward telescopes. The observation carries the green clock."""
 
+import pytest
+
 from signalflow.domain import MAX_GREEN_S, MIN_GREEN_S, Changing, GreenPhase, Serving
 from signalflow.observe import (
+    CELL_M,
     GREEN_ELAPSED,
     MIN_GREEN,
+    N_CELLS,
     OBS_DIM,
+    cell_occupancy,
     delay_reward,
     observation_vector,
+    occupancy,
+    slowness,
     time_loss_reward,
     time_loss_seconds,
 )
@@ -59,3 +66,23 @@ def test_the_min_green_flag_uses_the_decision_horizon() -> None:
     assert one_second[MIN_GREEN] == 0.0
     assert at_start[MIN_GREEN] == 0.0
     assert too_early[MIN_GREEN] == 0.0
+
+
+def test_a_car_moves_smoothly_through_the_cells() -> None:
+    car = occupancy(1, CELL_M)
+    third = cell_occupancy([2.5 * CELL_M])
+    assert third[2] == pytest.approx(car)
+    assert third.sum() == pytest.approx(car)
+    between = cell_occupancy([2.75 * CELL_M])
+    assert between[2:4] == pytest.approx([0.75 * car, 0.25 * car])
+    # At the stop line and beyond the last cell a car stays in the end cell.
+    assert cell_occupancy([0.0])[0] == pytest.approx(car)
+    assert cell_occupancy([2 * N_CELLS * CELL_M])[-1] == pytest.approx(car)
+    assert cell_occupancy([]).tolist() == [0.0] * N_CELLS
+
+
+def test_a_cell_counts_a_car_by_how_slow_it_is() -> None:
+    car = occupancy(1, CELL_M)
+    assert (slowness(0.0), slowness(CELL_M)) == (1.0, 0.0)
+    slow = cell_occupancy([0.5 * CELL_M, 0.5 * CELL_M, 1.5 * CELL_M], [1.0, 0.25, 0.0])
+    assert slow[:2] == pytest.approx([1.25 * car, 0.0])

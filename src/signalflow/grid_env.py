@@ -1,4 +1,4 @@
-"""Parallel environment for the four intersections of the 2x2.
+"""Parallel environment for an N x N signal grid.
 
 The step API is the PettingZoo parallel shape: one dict per agents, rewards,
 terminations, and truncations. PettingZoo is not imported. Every agent acts
@@ -34,16 +34,25 @@ from signalflow.domain import (
     TrainSeed,
 )
 from signalflow.env import _green_from_action, resolve_demand
-from signalflow.junctions import compass_approaches, lane_owners, neighbor_map
+from signalflow.junctions import (
+    approach_routes,
+    compass_approaches,
+    lane_owners,
+    neighbor_map,
+)
 from signalflow.metrics import parse_tripinfo
 from signalflow.observe import (
     APPROACH_ORDER,
-    GRID_OBS_DIM,
-    OBS_DIM,
     QUEUE_START,
+    append_neighbor_signals,
+    approach_cells,
+    grid_obs_dim,
     neighbor_observation,
+    neighbor_streets,
     observation_vector,
     occupancy,
+    signal_features,
+    slowness,
     time_loss_reward,
     time_loss_seconds,
 )
@@ -53,7 +62,7 @@ from signalflow.signals import advance, phase_string
 
 
 class GridEnv(gym.Env):
-    """Four signals, one SUMO process. ``step`` takes a dict of actions."""
+    """One SUMO process for every junction on a grid. ``step`` takes a dict of actions."""
 
     metadata = {"render_modes": []}
 
@@ -63,6 +72,10 @@ class GridEnv(gym.Env):
         *,
         decision_interval_s: int = 5,
         neighbors: bool = False,
+        neighbor_phase: bool = False,
+        lane_cells: bool = False,
+        neighbor_cells: bool = False,
+        lane_speeds: bool = False,
         work_dir: Path | None = None,
         demand_pool: tuple[TrainSeed, ...] | None = None,
     ) -> None:
@@ -74,8 +87,8 @@ class GridEnv(gym.Env):
                 horizon_s=OFFICIAL_HORIZON_S,
                 insert_end_s=OFFICIAL_INSERT_END_S,
             )
-        if scenario.layout is not NetworkLayout.GRID_2X2:
-            raise ValueError("GridEnv is the 2x2. One intersection is SignalEnv.")
+        if not scenario.layout.is_grid:
+            raise ValueError("GridEnv needs a grid layout. One intersection is SignalEnv.")
         if type(decision_interval_s) is not int or decision_interval_s < 1:
             raise ValueError("decision_interval_s must be a positive int")
         if type(neighbors) is not bool:
@@ -89,10 +102,16 @@ class GridEnv(gym.Env):
         self._scenario = scenario
         self._decision_interval_s = decision_interval_s
         self._neighbors = neighbors
+        self._neighbor_phase = neighbor_phase
+        self._lane_cells = lane_cells
+        self._neighbor_cells = neighbor_cells
+        self._lane_speeds = lane_speeds
         self._demand_pool = demand_pool
-        self.possible_agents = junction_ids(NetworkLayout.GRID_2X2)
+        self.possible_agents = junction_ids(scenario.layout)
         self.agents = self.possible_agents
-        self._obs_dim = GRID_OBS_DIM if neighbors else OBS_DIM
+        self._obs_dim = grid_obs_dim(
+            neighbors, neighbor_phase, lane_cells, neighbor_cells, lane_speeds
+        )
         box = spaces.Box(low=0.0, high=1.0, shape=(self._obs_dim,), dtype=np.float32)
         self.observation_space = spaces.Dict({agent: box for agent in self.agents})
         self.action_space = spaces.Dict({agent: spaces.Discrete(2) for agent in self.agents})
@@ -107,6 +126,7 @@ class GridEnv(gym.Env):
         self._states: dict[str, SignalState] = {}
         self._lanes: dict[str, tuple[tuple[str, float], ...]] = {}
         self._neighbor_of: dict[str, dict[Any, str | None]] = {}
+        self._leads_to: dict[str, list[tuple[str, int, float]]] = {}
         self._waiting: dict[str, float] = {}
         self._waiting_trace: dict[str, list[float]] = {}
         self._lane_agent: dict[str, str] | None = None
@@ -144,6 +164,11 @@ class GridEnv(gym.Env):
             lanes = compass_approaches(net_path, agent)
             self._lanes[agent] = tuple((lane.lane_id, lane.length_m) for lane in lanes)
             self.approach_lane_ids[agent] = tuple(lane.lane_id for lane in lanes)
+        if self._lane_cells and not self._leads_to:
+            for agent in self.agents:
+                for slot, route in enumerate(approach_routes(net_path, agent)):
+                    for lane_id, start_m in route.items():
+                        self._leads_to.setdefault(lane_id, []).append((agent, slot, start_m))
         self._session = _traci_session(command, self._work_dir)
         self._traci = self._session.__enter__()
         live = tuple(sorted(self._traci.trafficlight.getIDList()))
@@ -154,11 +179,20 @@ class GridEnv(gym.Env):
         for agent, state in self._states.items():
             shown = phase_string(state)
             self._traci.trafficlight.setRedYellowGreenState(agent, shown)
-        self._loss_vars = self._time_loss_variables()
+        self._vehicle_vars = self._vehicle_variables()
         self._last_loss = {agent: 0.0 for agent in self.agents}
         self._waiting = {agent: self._waiting_sum(agent) for agent in self.agents}
         self._waiting_trace = {agent: [] for agent in self.agents}
         return self._observations(), self._info()
+
+    @property
+    def neighbor_ids(self) -> dict[str, tuple[str, ...]]:
+        """The junctions one street away from each agent."""
+
+        return {
+            agent: tuple(other for other in self._neighbor_of[agent].values() if other is not None)
+            for agent in self.agents
+        }
 
     def step(
         self, actions: dict[str, object]
@@ -214,13 +248,20 @@ class GridEnv(gym.Env):
         self._traci.simulationStep()
         self._add_time_loss(loss)
         for agent in self.agents:
-            self._states[agent] = advance(self._states[agent], requested[agent])
+            self._states[agent] = advance(
+                self._states[agent], requested[agent], self._scenario.min_green_s
+            )
         self._time = int(self._traci.simulation.getTime())
 
-    def _time_loss_variables(self) -> tuple[int, int, int]:
+    def _vehicle_variables(self) -> tuple[int, int, int, int]:
         import traci.constants as constants
 
-        return (constants.VAR_SPEED, constants.VAR_ALLOWED_SPEED, constants.VAR_LANE_ID)
+        return (
+            constants.VAR_SPEED,
+            constants.VAR_ALLOWED_SPEED,
+            constants.VAR_LANE_ID,
+            constants.VAR_LANEPOSITION,
+        )
 
     def _add_time_loss(self, loss: dict[str, float]) -> None:
         """Add this sim second. Subscribed vehicles arrive inside the step reply.
@@ -231,7 +272,7 @@ class GridEnv(gym.Env):
         vehicle arrives, so this does not unsubscribe it.
         """
 
-        speed_var, allowed_var, lane_var = self._loss_vars
+        speed_var, allowed_var, lane_var, _position_var = self._vehicle_vars
         results = self._traci.vehicle.getAllSubscriptionResults()
         for values in results.values():
             self._add_vehicle(
@@ -249,7 +290,7 @@ class GridEnv(gym.Env):
                 self._traci.vehicle.getSpeed(vehicle_id),
                 self._traci.vehicle.getAllowedSpeed(vehicle_id),
             )
-            self._traci.vehicle.subscribe(vehicle_id, self._loss_vars)
+            self._traci.vehicle.subscribe(vehicle_id, self._vehicle_vars)
 
     def _add_vehicle(
         self, loss: dict[str, float], lane_id: object, speed: object, allowed: object
@@ -279,7 +320,41 @@ class GridEnv(gym.Env):
                 other = self._neighbor_of[agent][direction]
                 slots.append(None if other is None else queues[other])
             observed[agent] = neighbor_observation(local[agent], tuple(slots))
+            if self._neighbor_phase:
+                others = (self._neighbor_of[agent][direction] for direction in APPROACH_ORDER)
+                observed[agent] = append_neighbor_signals(
+                    observed[agent],
+                    tuple(
+                        None if other is None else signal_features(local[other]) for other in others
+                    ),
+                )
+        if self._lane_cells:
+            distances, slow = self._approaching_cars()
+            cells = {agent: approach_cells(distances[agent]) for agent in self.agents}
+            for agent in self.agents:
+                blocks = [observed[agent], cells[agent]]
+                if self._neighbor_cells:
+                    others = (self._neighbor_of[agent][direction] for direction in APPROACH_ORDER)
+                    blocks.append(neighbor_streets(cells.get(other) for other in others))
+                if self._lane_speeds:
+                    blocks.append(approach_cells(distances[agent], slow[agent]))
+                observed[agent] = np.concatenate(blocks)
         return observed
+
+    def _approaching_cars(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """For each agent's approaches, the cars' distances to the stop line and slowness.
+
+        From the last subscription results.
+        """
+
+        speed_var, _allowed_var, lane_var, position_var = self._vehicle_vars
+        distances = {agent: tuple([] for _ in APPROACH_ORDER) for agent in self.agents}
+        slow = {agent: tuple([] for _ in APPROACH_ORDER) for agent in self.agents}
+        for values in self._traci.vehicle.getAllSubscriptionResults().values():
+            for agent, slot, start_m in self._leads_to.get(values.get(lane_var), ()):
+                distances[agent][slot].append(start_m - values[position_var])
+                slow[agent][slot].append(slowness(values[speed_var]))
+        return distances, slow
 
     def _local(self, agent: str) -> tuple[np.ndarray, tuple[float, ...]]:
         density: list[float] = []
@@ -294,6 +369,7 @@ class GridEnv(gym.Env):
             tuple(density),
             tuple(queue),
             horizon_s=self._decision_interval_s,
+            min_green_s=self._scenario.min_green_s,
         )
         return vector, tuple(queue)
 

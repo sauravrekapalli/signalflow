@@ -53,12 +53,15 @@ def phase_string(state: SignalState) -> str:
     raise AssertionError(type(state))
 
 
-def advance(state: SignalState, requested: GreenPhase) -> SignalState:
+def advance(
+    state: SignalState, requested: GreenPhase, min_green_s: int = MIN_GREEN_S
+) -> SignalState:
     """State for the next second, after ``state`` has been displayed once.
 
-    A request for the other green is honored only after min green. At max
-    green the other phase starts whether or not it was requested. Yellow runs
-    for ``YELLOW_S`` seconds and ignores the request until it finishes.
+    A request for the other green is honored only after ``min_green_s``, which
+    is the scenario's. At max green the other phase starts whether or not it was
+    requested. Yellow runs for ``YELLOW_S`` seconds and ignores the request until
+    it finishes.
     """
 
     if isinstance(state, Changing):
@@ -66,7 +69,7 @@ def advance(state: SignalState, requested: GreenPhase) -> SignalState:
             return Changing(state.origin, state.destination, state.remaining_s - 1)
         return Serving(state.destination, 0)
     completed = state.elapsed_s + 1
-    if requested is not state.phase and completed >= MIN_GREEN_S:
+    if requested is not state.phase and completed >= min_green_s:
         return Changing(state.phase, requested, YELLOW_S)
     if completed >= MAX_GREEN_S:
         return Changing(state.phase, other_phase(state.phase), YELLOW_S)
@@ -78,8 +81,8 @@ def scheduled_request(time_s: int, ns_green_s: int, ew_green_s: int) -> GreenPha
 
     The switch is requested on the last green second. During yellow the
     machine ignores the request, so the value there only names the destination.
-    Greens must already lie in ``[MIN_GREEN_S, MAX_GREEN_S]``. ``FixedPlan``
-    is what checks that.
+    Greens must already lie within the bounds. ``FixedPlan`` and ``GridPlan`` are
+    what check that.
     """
 
     cycle = ns_green_s + ew_green_s + 2 * YELLOW_S
@@ -99,9 +102,10 @@ def state_at(offset_s: int, ns_green_s: int, ew_green_s: int) -> SignalState:
     """Display state of a plan whose clock started ``offset_s`` seconds ago."""
 
     cycle = ns_green_s + ew_green_s + 2 * YELLOW_S
+    shortest = min(ns_green_s, ew_green_s)
     state: SignalState = Serving(GreenPhase.NS, 0)
     for time_s in range(offset_s % cycle):
-        state = advance(state, scheduled_request(time_s, ns_green_s, ew_green_s))
+        state = advance(state, scheduled_request(time_s, ns_green_s, ew_green_s), shortest)
     return state
 
 
@@ -143,15 +147,17 @@ def schedule(
 ) -> tuple[str, ...]:
     """Phase strings a fixed plan shows. Same functions the controller calls."""
 
+    shortest = min(ns_green_s, ew_green_s)
     state: SignalState = state_at(offset_s, ns_green_s, ew_green_s)
     shown: list[str] = []
     for time_s in range(seconds):
         shown.append(phase_string(state))
-        state = advance(state, scheduled_request(time_s + offset_s, ns_green_s, ew_green_s))
+        request = scheduled_request(time_s + offset_s, ns_green_s, ew_green_s)
+        state = advance(state, request, shortest)
     return tuple(shown)
 
 
-def min_green_open(state: SignalState, horizon_s: int = 1) -> bool:
+def min_green_open(state: SignalState, horizon_s: int = 1, min_green_s: int = MIN_GREEN_S) -> bool:
     """True when a request held for ``horizon_s`` seconds would leave this green.
 
     The state machine steps one second at a time, so the default horizon is
@@ -168,4 +174,4 @@ def min_green_open(state: SignalState, horizon_s: int = 1) -> bool:
         raise ValueError("horizon_s must be a positive int")
     if isinstance(state, Changing):
         return True
-    return state.elapsed_s + horizon_s >= MIN_GREEN_S
+    return state.elapsed_s + horizon_s >= min_green_s

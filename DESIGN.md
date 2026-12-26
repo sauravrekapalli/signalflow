@@ -104,7 +104,7 @@ Vehicles use SUMO's usual passenger acceleration, deceleration, length, and gap.
 
 The alternative was `speedDev` 0.1 with a fixed SUMO seed. That is deterministic too. Delay would then mix the signal with a random driver draw. Driver noise can come back in a later experiment that varies drivers. It is off while the question is the signal.
 
-Demand is straight through only. Each fringe entrance is paired with the exit on the same road. The single intersection has four corridors of two edges. The grid has eight corridors of three edges. The signal program still has permissive left turns, and these scenarios never use them. Turn ratios are the alternative. They matter once a phase choice depends on turning traffic. They make the vehicle-count check harder to explain, so they wait.
+Demand is straight through only. Each fringe entrance is paired with the exit on the same road. The single intersection has four corridors of two edges. The grid has eight corridors of three edges. The signal program still has permissive left turns, and these scenarios never use them. Turn ratios are the alternative. They matter once a phase choice depends on turning traffic. They make the vehicle-count check harder to explain, so they are a separate scenario, described under Turning traffic below.
 
 ### Run a fixed program that is not tuned
 
@@ -187,13 +187,21 @@ Single intersection, balanced. Greens in `{20, 30, 40, 50}` picked 20/20. Greens
 
 Single intersection, rush east-west. North-south greens in `{10, 20, 30}` and east-west greens in `{20, 30, 40, 50, 60}` picked 10/30. A finer pass over east-west greens 21 through 26 picked 10/22. 21 s and 23 s were both worse. Train mean 7.613 s, against 16.585 s for 30/30. North-south stays at the 10 s floor. Giving the light street more than 22 s started to cost more than it saved on these three seeds.
 
-Grid, balanced. The same split grid, then offsets. 30/30 with offset 0 won the splits (train mean 20.025 s). Shorter cycles were worse: 10/10 was 20.609 s and 15/15 was 30.748 s. Offsets of 0, plus or minus 13 s, plus or minus 14 s, and plus or minus half a cycle, on both axes, were all worse than offset 0 by about 3 s. One offset cannot start a green wave in both directions of a street. On balanced demand the two directions are equal, and the search kept offset 0.
+The first 2x2 search picked the split at offset 0 and then searched offsets on that split. It froze 30/30 with offset 0 on balanced (train mean 20.025 s) and 10/30 with a north-south offset of 17 s on rush (12.830 s). It scored 10/10 only at offset 0 (20.609 s), so it never tried a short cycle with an offset. That order was the mistake. The tables from Milestone 2 through the first Milestone 5 runs use those plans.
 
-That plan is the static program. On all five held-out seeds the trips match `fixed_time` exactly, not only the rounded mean. The controlled 30/30 schedule and SUMO's own program moved the same vehicles.
+2x2 grid. Splits and offsets are now scored together, the same family as the 3x3 below. Balanced picked 10/10 with offset 14 on both axes (train mean 7.660 s). Rush picked 10/14 with offset 16 (9.714 s).
 
-Grid, rush east-west. The split search picked 10/30 (train mean 16.940 s at offset 0, against 27.377 s for 30/30). Offsets were then searched on that split. East-west offset 0 beat a shift of 13 s or 14 s. The north-south offset landed at 17 s (train mean 12.830 s). 16 s and 18 s were both worse. 17 s is a little longer than the free-flow time on the internal edge, which is 185.6 m / 13.89 m/s = 13.4 s. Half a cycle, 24 s, was close (12.939 s) and worse. The wave is on the short green. The long east-west green is more than half the cycle, and a single east-west offset did not help.
+3x3 grid. Splits and offsets were scored together, because at offset 0 a short cycle stops the same platoon at every junction. Equal greens of 10/10 at offset 0 scored 34.333 s on seed 0, and the same greens half a cycle apart scored 8.385 s. Half a cycle on both axes serves both directions of a street, since plus and minus half a cycle are the same offset. Plans were screened on seed 0 and the finalists were scored on seeds 0, 1, and 2. Balanced picked 11/11 with offset 15 (train mean 7.864 s, against 50.162 s for 30/30). Rush picked 10/14 with offset 16 (11.043 s, against 25.217 s for the 2x2 winner). `python -m signalflow.tune --scenario grid_3x3-balanced` scores the half-cycle family and returns the frozen plan.
 
 The offset parameterization is one number per axis, not four free offsets. Column B adds the east-west offset. Row 1 adds the north-south offset. `B1` adds both. A positive offset moves that junction's clock ahead, so its green starts earlier. A negative east-west offset delays column B, which is the direction an eastbound vehicle travels. The search tried both signs.
+
+### The second version: greens from 7 s
+
+The grid scenarios exist twice. In the first version a green lasts at least 10 s. In the second it may end after 7 s, and the scenario names end in `-green7`. Everything else is the same. The first version stays the main one, and its results, plans, and hashes do not change.
+
+The minimum matters because the lights are 14 to 15 s of driving apart, so a green wave in both directions needs a cycle of about 30 s. Two yellows and a 10 s green for the light street leave 12 s for the busy one. The minimum belongs to the scenario (`Scenario.min_green_s`), and the state machine and the min-green flag of the observation both read it from there.
+
+A score from one version says nothing about the other. In rush the shorter minimum helps a fixed plan as much as a learned policy, so each version is compared only with plans tuned for it. The plans of the second version are a `GridPlan`, one cycle with a split and an offset for every junction, because in balanced demand on the 3x3 the best plan with one split for all junctions is about 5% slower.
 
 ### The single-intersection environment
 
@@ -501,3 +509,48 @@ On balanced, every training seed of every arm is still 20.423 s mean and 31.458 
 On rush, the longer run pulls independent down to the other two arms. Independent is 13.025 s (std 0.371; seeds 13.154, 13.137, 13.521, 12.608, 12.707). Shared is 13.190 s (std 0.248; seeds 13.139, 13.454, 13.279, 13.287, 12.793). Neighbors is 13.531 s (std 0.290; seeds 13.319, 13.795, 13.141, 13.776, 13.625). Neighbor queues did not beat sharing. Mean p95 is 29.328 s, 29.500 s, and 30.096 s, against `fixed_tuned` at 34.322 s. No arm's mean beat `fixed_tuned` at 12.631 s. Independent seed 3 is 12.608 s. The headline is the mean across the five seeds.
 
 The 49,152-step rush numbers, for the record, were independent 16.023 s (std 1.317), shared 12.829 s (std 0.212), and neighbors 13.332 s (std 0.609).
+
+## Turning traffic
+
+`turning.turning_departures` takes the cars of `departures` and lets each one turn left with probability 0.1 and right with probability 0.1 at every light. The same seed still gives the same cars on the same roads at the same seconds. The turn draws have their own stream, so shares of zero give back the straight scenario.
+
+Every road has one lane. A car that waits for a gap to turn left holds up all cars behind it, and in rush the gap does not come. A controller made for straight traffic then jams the main street, however good its timing is.
+
+### Count every car
+
+`metrics.summarize` averages finished trips and lets an unfinished run fail. A jam would then have no score at all. `turning.score_hour` averages over every scheduled car: `timeLoss` up to the end of the hour plus `departDelay`, the time the car waited before it could enter. SUMO writes both when `write-unfinished` and `write-undeparted` are on. A mean over arrived cars would look better the more cars are stuck.
+
+### Six greens
+
+`approach_lights` adds four greens to north-south and east-west: one road alone. When the facing road turns red a few seconds early, the waiting left turn is free and the lane behind it moves. The rules of `signals.advance` hold for each road: 10 s to 60 s of green, then 4 s of yellow. A road that keeps its green through a change shows no yellow. A test drives both state machines with the same two-green requests and compares the strings.
+
+A light may also go from one road alone to both roads. The left turn of the first road then changes from protected to permissive without a yellow of its own, and the facing road starts at once. Real signals show a yellow arrow there. SUMO's cars handle it: a car inside the junction still yields.
+
+### What a light sees
+
+`approach_policy.StreetMap.observe` describes every road that ends at a light with the same 265 numbers. Cars are counted in cells of 13.89 m, one second of driving, up to 400 m back. There are four counts per cell: all cars, how slow they are, those that turn left next, and those that turn right next. The rest is the roads that feed this one, the next two lights ahead with their cars, the light behind, how far each light is into its green, the space left on the roads a car can turn into, and the lengths of the streets.
+
+A real light would need cameras or connected cars for this. It would see the turn from the blinker.
+
+### One score for each green
+
+`ApproachNet` encodes each road once, with the same weights for all roads. A green's score depends on the roads it serves, on the facing road when that one stays red, and on the crossing roads. A light takes the allowed green with the highest score, every second. Nothing in the network knows the size of the grid, the side a road comes from, or the position of a light, so one file of weights runs on any grid of one-lane streets. The test for this turns the inputs by 90 degrees and expects the turned choice.
+
+## Any street layout
+
+`street_policy` has one network for straight traffic on grids whose streets have different lengths. The lights keep the two greens and the limits of `signals.advance`, so its scores compare directly with fixed plans.
+
+### What it sees
+
+Every light reads its four approaches with the same weights, 247 numbers each. Cars are counted in the 13.89 m cells of the turning network, up to 400 m back. `Corridors` reads the distances once from the network file and follows each road through the grid. Four things are there because of the streets:
+
+- the distances to the lights before and after, and the lights two junctions away,
+- the cars that still have to pass another light first, apart from the others,
+- the average inflow of the last three minutes,
+- how long the last greens lasted, here and at the lights around.
+
+The last two are what `Memory` keeps between seconds. On long streets a good rhythm is slow in rush and fast in balanced traffic, and a picture of one second does not tell which of the two it is. Without them the network stayed about 20% behind the fixed plans in balanced traffic on 400 m streets.
+
+### Street lengths
+
+`build_street_grid` writes straight rows and columns. `streets_m` gives a single street another length than the map shows, through SUMO's edge attribute, so every street can have its own. `corridors` follows the straight connection at each light. It used to ask for the shortest path to the exit, which is the same road on an even grid, but turns off it where one street is much longer than its parallel.

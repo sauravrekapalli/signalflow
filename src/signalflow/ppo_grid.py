@@ -1,10 +1,10 @@
-"""From-scratch PPO on the 2x2, independent or with one shared policy.
+"""From-scratch PPO on an N x N grid, independent or with one shared policy.
 
 The update is ``ppo_scratch._update``. This file only changes whose
 transitions go into that update, and whether the observation includes the
 neighbor queues.
 
-A step of the grid is one 5 s decision of all four lights. The rollout stores
+A step of the grid is one 5 s decision of every light. The rollout stores
 those transitions as columns: time, then agent, then environment. GAE runs
 down a column. It does not cross from A0 into B0, because those are two
 agents at the same moment, not one agent at two moments. The shared update
@@ -15,13 +15,15 @@ agent's own network.
 Sharing is one ``ActorCritic`` object used at every junction. There is no
 agent-id feature. The lanes are already in compass order, and an id would let
 the shared net memorize a different rule per corner, which is a second change
-on top of tying the weights.
+on top of tying the weights. A shared checkpoint can remount onto another
+grid size for zero-shot evaluation because the observation dim is fixed.
 """
 
 from __future__ import annotations
 
 import json
 import traceback
+from dataclasses import asdict, dataclass
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
@@ -29,9 +31,10 @@ from typing import Any
 import numpy as np
 import torch
 
-from signalflow.domain import ControllerName, NetworkLayout, Scenario, TrainSeed
+from signalflow.approach_net import ApproachActorCritic
+from signalflow.domain import ControllerName, Scenario, TrainSeed
 from signalflow.grid_env import GridEnv
-from signalflow.observe import GRID_OBS_DIM, OBS_DIM
+from signalflow.observe import OBS_DIM, can_switch, grid_obs_dim
 from signalflow.ppo_config import (
     BATCH_SIZE,
     CLIP_RANGE,
@@ -68,6 +71,31 @@ from signalflow.scenarios import junction_ids
 GRID_TOTAL_TIMESTEPS = 153_600
 # The held-out spread is the sample standard deviation across these seeds.
 GRID_ALGORITHM_SEEDS = (0, 1, 2, 3, 4)
+
+
+@dataclass(frozen=True, slots=True)
+class GridOptions:
+    """Changes to the published grid trainer. Every default reproduces it.
+
+    ``neighbor_phase`` adds each neighbor's light to the neighbor observation.
+    ``skip_forced`` leaves decisions that cannot change the light out of the
+    policy loss. ``neighbor_reward`` adds that fraction of each neighbor's reward
+    to an agent's own. ``grid_critic`` shows the value network every junction
+    while training. The policy still sees only its own observation.
+    ``lane_cells`` adds where the cars are on each approach and on the street that
+    feeds it, ``neighbor_cells`` the same for the streets around each neighbor, and
+    ``lane_speeds`` how slow the cars on the agent's own approaches are.
+    ``approach_net`` reads the four approaches with one set of weights.
+    """
+
+    neighbor_phase: bool = False
+    skip_forced: bool = False
+    neighbor_reward: float = 0.0
+    grid_critic: bool = False
+    lane_cells: bool = False
+    neighbor_cells: bool = False
+    lane_speeds: bool = False
+    approach_net: bool = False
 
 
 def grid_algorithm_seeds() -> tuple[TrainSeed, ...]:
@@ -154,8 +182,6 @@ class ReturnScale:
         self.count[index] = total
 
 
-_AGENTS = junction_ids(NetworkLayout.GRID_2X2)
-
 _GRID_ALGORITHMS = (
     ControllerName.PPO_INDEPENDENT,
     ControllerName.PPO_SHARED,
@@ -185,6 +211,30 @@ def agent_block(columns: np.ndarray, agent_index: int, n_agents: int) -> np.ndar
     width = columns.shape[1] // n_agents
     start = agent_index * width
     return columns[:, start : start + width]
+
+
+def share_rewards(
+    rewards: dict[str, float], neighbor_ids: dict[str, tuple[str, ...]], weight: float
+) -> dict[str, float]:
+    """Each agent's reward plus ``weight`` times the sum of its neighbors' rewards."""
+
+    return {
+        agent: own + weight * sum(rewards[other] for other in neighbor_ids[agent])
+        for agent, own in rewards.items()
+    }
+
+
+def grid_view(obs: np.ndarray) -> np.ndarray:
+    """Append every junction's local features and an agent one-hot to each row.
+
+    ``obs`` is ``(batch, n_agents, obs_dim)``. The one-hot tells a shared value
+    network which junction the row belongs to.
+    """
+
+    batch, n_agents, _obs_dim = obs.shape
+    everyone = np.repeat(obs[:, None, :, :OBS_DIM].reshape(batch, 1, -1), n_agents, axis=1)
+    identity = np.repeat(np.eye(n_agents, dtype=obs.dtype)[None], batch, axis=0)
+    return np.concatenate([obs, everyone, identity], axis=-1)
 
 
 def bootstrap_targets(
@@ -220,21 +270,30 @@ class GridPolicy:
         *,
         shared: bool,
         neighbors: bool,
+        neighbor_phase: bool = False,
+        lane_cells: bool = False,
+        neighbor_cells: bool = False,
+        lane_speeds: bool = False,
     ) -> None:
         agents = tuple(nets)
-        if agents != _AGENTS:
-            raise ValueError(f"expected agents {_AGENTS}")
+        if not agents:
+            raise ValueError("a grid policy needs at least one agent")
         if shared and len({id(net) for net in nets.values()}) != 1:
-            raise ValueError("a shared policy is one module, not four copies")
+            raise ValueError("a shared policy is one module, not one copy per junction")
         if not shared and len({id(net) for net in nets.values()}) != len(agents):
             raise ValueError("independent policies are distinct modules")
         self.agents = agents
         self.shared = shared
         self.neighbors = neighbors
+        self.neighbor_phase = neighbor_phase
+        self.lane_cells = lane_cells
+        self.neighbor_cells = neighbor_cells
+        self.lane_speeds = lane_speeds
         self.return_scale: dict[str, object] | None = None
         self._nets = nets
         self.obs_dim = next(iter(nets.values())).obs_dim
-        expected = GRID_OBS_DIM if neighbors else OBS_DIM
+        self.critic_dim = next(iter(nets.values())).critic_dim
+        expected = grid_obs_dim(neighbors, neighbor_phase, lane_cells, neighbor_cells, lane_speeds)
         if self.obs_dim != expected:
             raise ValueError(f"observation dim is {self.obs_dim}, this arm uses {expected}")
         for net in self.modules():
@@ -245,18 +304,38 @@ class GridPolicy:
             return (next(iter(self._nets.values())),)
         return tuple(self._nets[agent] for agent in self.agents)
 
+    def remount(self, agents: tuple[str, ...]) -> GridPolicy:
+        """Point a shared policy at another junction set. Independent policies refuse."""
+
+        if not agents:
+            raise ValueError("remount needs at least one agent")
+        if not self.shared:
+            raise ValueError("only a shared policy remounts onto another agent set")
+        net = self.modules()[0]
+        policy = GridPolicy(
+            {agent: net for agent in agents},
+            shared=True,
+            neighbors=self.neighbors,
+            neighbor_phase=self.neighbor_phase,
+            lane_cells=self.lane_cells,
+            neighbor_cells=self.neighbor_cells,
+            lane_speeds=self.lane_speeds,
+        )
+        policy.return_scale = None if self.return_scale is None else dict(self.return_scale)
+        return policy
+
     def act(
         self, obs: np.ndarray, deterministic: bool
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Actions, log probabilities, and values. ``obs`` is ``(batch, n_agents, obs_dim)``."""
+        """Actions, log probabilities, and values. ``obs`` is ``(batch, n_agents, critic_dim)``."""
 
         obs = np.asarray(obs, dtype=np.float32)
-        if obs.ndim != 3 or obs.shape[1] != len(self.agents) or obs.shape[2] != self.obs_dim:
-            raise ValueError("obs must be (batch, n_agents, obs_dim)")
+        if obs.ndim != 3 or obs.shape[1] != len(self.agents) or obs.shape[2] != self.critic_dim:
+            raise ValueError("obs must be (batch, n_agents, critic_dim)")
         batch, n_agents, _obs_dim = obs.shape
         if self.shared:
             net = self.modules()[0]
-            flat = torch.as_tensor(obs.reshape(batch * n_agents, self.obs_dim))
+            flat = torch.as_tensor(obs.reshape(batch * n_agents, self.critic_dim))
             action, log_prob, value = net.act(flat, deterministic)
             return (
                 action.detach().cpu().numpy().reshape(batch, n_agents),
@@ -279,9 +358,14 @@ class GridPolicy:
         obs = np.asarray(observation, dtype=np.float32)
         if obs.ndim != 1 or obs.shape != (self.obs_dim,):
             raise ValueError(f"expected one observation of length {self.obs_dim}")
-        net = self.modules()[0] if self.shared else self._nets[agent]
+        if self.shared:
+            net = self.modules()[0]
+        else:
+            if agent not in self._nets:
+                raise KeyError(f"independent policy has no weights for {agent}")
+            net = self._nets[agent]
         with torch.no_grad():
-            chosen, _log_prob, _value = net.act(torch.as_tensor(obs).reshape(1, -1), deterministic)
+            chosen = net.choose(torch.as_tensor(obs).reshape(1, -1), deterministic)
         return int(chosen.item())
 
     def save(self, path: Path) -> None:
@@ -289,9 +373,15 @@ class GridPolicy:
         net = self.modules()[0]
         payload: dict[str, Any] = {
             "agents": list(self.agents),
+            "approach_net": isinstance(net, ApproachActorCritic),
+            "critic_dim": self.critic_dim,
             "hidden": list(net.hidden),
             "kind": "ppo_grid",
+            "lane_cells": self.lane_cells,
+            "lane_speeds": self.lane_speeds,
             "n_actions": net.n_actions,
+            "neighbor_cells": self.neighbor_cells,
+            "neighbor_phase": self.neighbor_phase,
             "neighbors": self.neighbors,
             "obs_dim": self.obs_dim,
             "shared": self.shared,
@@ -314,20 +404,36 @@ class GridPolicy:
         hidden = tuple(int(width) for width in payload["hidden"])
         obs_dim = int(payload["obs_dim"])
         n_actions = int(payload["n_actions"])
+        critic_dim = int(payload.get("critic_dim", obs_dim))
         shared = bool(payload["shared"])
         neighbors = bool(payload["neighbors"])
         agents = tuple(payload["agents"])
         if shared:
-            net = ActorCritic(obs_dim, n_actions, hidden)
+            if payload.get("approach_net", False):
+                net = ApproachActorCritic(
+                    hidden,
+                    neighbor_cells=bool(payload.get("neighbor_cells", False)),
+                    lane_speeds=bool(payload.get("lane_speeds", False)),
+                )
+            else:
+                net = ActorCritic(obs_dim, n_actions, hidden, critic_dim)
             net.load_state_dict(payload["state_dict"])
             nets = {agent: net for agent in agents}
         else:
             nets = {}
             for agent in agents:
-                net = ActorCritic(obs_dim, n_actions, hidden)
+                net = ActorCritic(obs_dim, n_actions, hidden, critic_dim)
                 net.load_state_dict(payload["state_dicts"][agent])
                 nets[agent] = net
-        policy = cls(nets, shared=shared, neighbors=neighbors)
+        policy = cls(
+            nets,
+            shared=shared,
+            neighbors=neighbors,
+            neighbor_phase=bool(payload.get("neighbor_phase", False)),
+            lane_cells=bool(payload.get("lane_cells", False)),
+            neighbor_cells=bool(payload.get("neighbor_cells", False)),
+            lane_speeds=bool(payload.get("lane_speeds", False)),
+        )
         saved = payload.get("return_scale")
         policy.return_scale = None if saved is None else dict(saved)
         return policy
@@ -355,6 +461,7 @@ def train_grid(
     net_arch: tuple[int, ...] = NET_ARCH,
     normalize_advantage: bool = NORMALIZE_ADVANTAGE,
     decision_interval_s: int = DECISION_INTERVAL_S,
+    options: GridOptions = GridOptions(),
 ) -> tuple[Path, ...]:
     """Train one checkpoint per algorithm seed.
 
@@ -362,8 +469,8 @@ def train_grid(
     reward is divided by the running std of the discounted return.
     """
 
-    if scenario.layout is not NetworkLayout.GRID_2X2:
-        raise ValueError("grid PPO trains on the 2x2")
+    if not scenario.layout.is_grid:
+        raise ValueError("grid PPO trains on a grid layout")
     if algorithm not in _GRID_ALGORITHMS:
         raise ValueError(f"{algorithm.value} is not a grid PPO arm")
     seeds = grid_algorithm_seeds() if algorithm_seeds is None else algorithm_seeds
@@ -372,6 +479,7 @@ def train_grid(
     _require_train_seeds(pool, "demand pool")
     _check_budget(total_timesteps, n_envs, n_steps, batch_size)
     shared, neighbors = _arm(algorithm)
+    agents = junction_ids(scenario.layout)
     return tuple(
         _train_one(
             scenario,
@@ -379,6 +487,7 @@ def train_grid(
             algorithm=algorithm,
             shared=shared,
             neighbors=neighbors,
+            agents=agents,
             algorithm_seed=seed,
             demand_pool=pool,
             total_timesteps=total_timesteps,
@@ -396,6 +505,7 @@ def train_grid(
             net_arch=net_arch,
             normalize_advantage=normalize_advantage,
             decision_interval_s=decision_interval_s,
+            options=options,
         )
         for seed in seeds
     )
@@ -415,6 +525,10 @@ def run_grid_episode(
         scenario,
         decision_interval_s=decision_interval_s,
         neighbors=policy.neighbors,
+        neighbor_phase=policy.neighbor_phase,
+        lane_cells=policy.lane_cells,
+        neighbor_cells=policy.neighbor_cells,
+        lane_speeds=policy.lane_speeds,
         work_dir=work_dir,
     )
     try:
@@ -441,15 +555,41 @@ def _arm(algorithm: ControllerName) -> tuple[bool, bool]:
     raise AssertionError(algorithm)
 
 
-def _make_policy(shared: bool, neighbors: bool, hidden: tuple[int, ...], seed: int) -> GridPolicy:
+def _make_policy(
+    agents: tuple[str, ...],
+    shared: bool,
+    neighbors: bool,
+    hidden: tuple[int, ...],
+    seed: int,
+    neighbor_phase: bool = False,
+    grid_critic: bool = False,
+    lane_cells: bool = False,
+    neighbor_cells: bool = False,
+    lane_speeds: bool = False,
+    approach_net: bool = False,
+) -> GridPolicy:
+    if approach_net and (not shared or not lane_cells or grid_critic):
+        raise ValueError("the approach network is shared, reads lane cells, and has no grid critic")
     torch.manual_seed(seed)
-    obs_dim = GRID_OBS_DIM if neighbors else OBS_DIM
-    if shared:
-        net = ActorCritic(obs_dim, 2, hidden)
-        nets = {agent: net for agent in _AGENTS}
+    obs_dim = grid_obs_dim(neighbors, neighbor_phase, lane_cells, neighbor_cells, lane_speeds)
+    critic_dim = obs_dim + len(agents) * (OBS_DIM + 1) if grid_critic else None
+    if approach_net:
+        net = ApproachActorCritic(hidden, neighbor_cells=neighbor_cells, lane_speeds=lane_speeds)
+        nets = dict.fromkeys(agents, net)
+    elif shared:
+        net = ActorCritic(obs_dim, 2, hidden, critic_dim)
+        nets = {agent: net for agent in agents}
     else:
-        nets = {agent: ActorCritic(obs_dim, 2, hidden) for agent in _AGENTS}
-    return GridPolicy(nets, shared=shared, neighbors=neighbors)
+        nets = {agent: ActorCritic(obs_dim, 2, hidden, critic_dim) for agent in agents}
+    return GridPolicy(
+        nets,
+        shared=shared,
+        neighbors=neighbors,
+        neighbor_phase=neighbor_phase,
+        lane_cells=lane_cells,
+        neighbor_cells=neighbor_cells,
+        lane_speeds=lane_speeds,
+    )
 
 
 def _train_one(
@@ -459,6 +599,7 @@ def _train_one(
     algorithm: ControllerName,
     shared: bool,
     neighbors: bool,
+    agents: tuple[str, ...],
     algorithm_seed: TrainSeed,
     demand_pool: tuple[TrainSeed, ...],
     total_timesteps: int,
@@ -476,8 +617,21 @@ def _train_one(
     net_arch: tuple[int, ...],
     normalize_advantage: bool,
     decision_interval_s: int,
+    options: GridOptions,
 ) -> Path:
-    policy = _make_policy(shared, neighbors, net_arch, algorithm_seed.value)
+    policy = _make_policy(
+        agents,
+        shared,
+        neighbors,
+        net_arch,
+        algorithm_seed.value,
+        options.neighbor_phase,
+        options.grid_critic,
+        options.lane_cells,
+        options.neighbor_cells,
+        options.lane_speeds,
+        options.approach_net,
+    )
     optimizers: dict[str, torch.optim.Optimizer] = {}
     if shared:
         optimizer = torch.optim.Adam(policy.modules()[0].parameters(), lr=learning_rate, eps=1e-5)
@@ -488,7 +642,19 @@ def _train_one(
             for agent in policy.agents
         }
     pool = _Pool(
-        scenario, demand_pool, decision_interval_s, neighbors, n_envs, algorithm_seed.value
+        scenario,
+        demand_pool,
+        decision_interval_s,
+        neighbors,
+        n_envs,
+        algorithm_seed.value,
+        agents,
+        options.neighbor_phase,
+        options.neighbor_reward,
+        options.grid_critic,
+        options.lane_cells,
+        options.neighbor_cells,
+        options.lane_speeds,
     )
     scale = ReturnScale(n_envs, len(policy.agents), shared=shared, gamma=gamma)
     episodes: list[dict[str, float | int]] = []
@@ -510,6 +676,8 @@ def _train_one(
                 steps,
                 scale,
             )
+            if options.skip_forced:
+                batch["can_switch"] = can_switch(batch["observations"])
             steps += n_envs * n_steps
             stats = _learn(
                 policy,
@@ -565,6 +733,7 @@ def _train_one(
         }
         sidecar["hyperparameters"]["neighbors"] = neighbors
         sidecar["hyperparameters"]["shared"] = shared
+        sidecar["options"] = asdict(options)
         stem.with_suffix(".json").write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n")
         curve = {
             "algorithm": algorithm.value,
@@ -706,9 +875,17 @@ class _Pool:
         neighbors: bool,
         n_envs: int,
         seed: int,
+        agents: tuple[str, ...],
+        neighbor_phase: bool = False,
+        neighbor_reward: float = 0.0,
+        grid_critic: bool = False,
+        lane_cells: bool = False,
+        neighbor_cells: bool = False,
+        lane_speeds: bool = False,
     ) -> None:
-        self.agents = _AGENTS
+        self.agents = agents
         self._seed = seed
+        self._view = grid_view if grid_critic else np.asarray
         context = get_context("spawn")
         self._procs = []
         self._conns = []
@@ -716,7 +893,18 @@ class _Pool:
             parent, child = context.Pipe(duplex=True)
             proc = context.Process(
                 target=_grid_worker,
-                args=(child, scenario, demand_pool, decision_interval_s, neighbors),
+                args=(
+                    child,
+                    scenario,
+                    demand_pool,
+                    decision_interval_s,
+                    neighbors,
+                    neighbor_phase,
+                    neighbor_reward,
+                    lane_cells,
+                    neighbor_cells,
+                    lane_speeds,
+                ),
                 daemon=False,
             )
             proc.start()
@@ -730,7 +918,7 @@ class _Pool:
             # a time limit, keep that generator so the demand pool keeps drawing.
             conn.send(("reset", self._seed + rank if seeded else None))
         packed = [self._recv(conn) for conn in self._conns]
-        return np.stack([item["obs"] for item in packed]).astype(np.float32)
+        return self._view(np.stack([item["obs"] for item in packed]).astype(np.float32))
 
     def step(
         self, actions: np.ndarray
@@ -748,7 +936,7 @@ class _Pool:
             if item["final"] is not None:
                 finals[index] = item["final"]
         waiting = [item["waiting_mean"] for item in packed]
-        return obs, reward, terminated, truncated, finals, waiting
+        return self._view(obs), reward, terminated, truncated, self._view(finals), waiting
 
     def close(self) -> None:
         for conn in self._conns:
@@ -782,12 +970,21 @@ def _grid_worker(
     demand_pool: tuple[TrainSeed, ...],
     decision_interval_s: int,
     neighbors: bool,
+    neighbor_phase: bool,
+    neighbor_reward: float,
+    lane_cells: bool,
+    neighbor_cells: bool,
+    lane_speeds: bool,
 ) -> None:
     torch.set_num_threads(1)
     env = GridEnv(
         scenario,
         decision_interval_s=decision_interval_s,
         neighbors=neighbors,
+        neighbor_phase=neighbor_phase,
+        lane_cells=lane_cells,
+        neighbor_cells=neighbor_cells,
+        lane_speeds=lane_speeds,
         demand_pool=demand_pool,
     )
     try:
@@ -802,6 +999,8 @@ def _grid_worker(
                     conn.send(("ok", {"obs": _stack(env, observations)}))
                 elif command == "step":
                     observations, rewards, terminations, truncations, info = env.step(payload)
+                    if neighbor_reward:
+                        rewards = share_rewards(rewards, env.neighbor_ids, neighbor_reward)
                     truncated = bool(truncations[env.agents[0]])
                     terminated = bool(terminations[env.agents[0]])
                     final = _stack(env, observations) if truncated or terminated else None

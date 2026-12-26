@@ -18,9 +18,10 @@ from typing import Any
 
 SCHEMA = 1
 
-_CONTROLLER_ORDER = {
+_CONTROLLER_ORDER: dict[str, float] = {
     "fixed_time": 0,
     "fixed_tuned": 1,
+    "fixed_switching": 1.5,
     "max_pressure": 2,
     "random": 3,
     "ppo": 4,
@@ -28,6 +29,8 @@ _CONTROLLER_ORDER = {
     "ppo_independent": 6,
     "ppo_shared": 7,
     "ppo_neighbors": 8,
+    "ppo_shared_zeroshot_grid_2x2": 9,
+    "ppo_neighbors_zeroshot_grid_2x2": 10,
 }
 
 _SPREAD_LABEL = {
@@ -211,7 +214,7 @@ def render_training_seeds(records: tuple[EvalRecord, ...] | list[EvalRecord]) ->
     return "\n".join(lines)
 
 
-def _controller_rank(name: str) -> int:
+def _controller_rank(name: str) -> float:
     return _CONTROLLER_ORDER.get(name, len(_CONTROLLER_ORDER))
 
 

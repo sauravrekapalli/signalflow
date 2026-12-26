@@ -1,0 +1,2 @@
+grid_2x2-balanced checkpoints/ppo_neighbors_phase_2s/grid_2x2-balanced mean=8.178 std=0.024 p95=18.862 seeds: 8.170 8.156 8.188 8.161 8.215
+grid_2x2-rush_ew checkpoints/ppo_neighbors_phase_2s/grid_2x2-rush_ew mean=10.785 std=0.169 p95=41.272 seeds: 10.638 10.705 10.783 11.074 10.725

@@ -4,6 +4,7 @@ The column layout is the whole of "experiences from all four agents go into
 one update." GAE on one agent's block has to match GAE on that agent alone.
 """
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,24 @@ import pytest
 import torch
 
 from signalflow.domain import ControllerName, DemandName, NetworkLayout
-from signalflow.observe import GRID_OBS_DIM, OBS_DIM, neighbor_observation
+from signalflow.observe import (
+    CELL_OBS_DIM,
+    DENSITY_START,
+    GREEN_ELAPSED,
+    GRID_OBS_DIM,
+    N_CELLS,
+    N_STREET_CELLS,
+    NEIGHBOR_CELL_OBS_DIM,
+    OBS_DIM,
+    PHASE_EW,
+    PHASE_NS,
+    PHASE_OBS_DIM,
+    QUEUE_START,
+    SIGNAL_DIM,
+    SPEED_OBS_DIM,
+    neighbor_observation,
+)
+from signalflow.ppo_config import discount_for_interval
 from signalflow.ppo_grid import (
     GridPolicy,
     ReturnScale,
@@ -20,10 +38,14 @@ from signalflow.ppo_grid import (
     agent_block,
     agent_columns,
     bootstrap_targets,
+    grid_view,
+    share_rewards,
     train_grid,
 )
 from signalflow.ppo_scratch import _update, generalized_advantage
-from signalflow.scenarios import scenario
+from signalflow.scenarios import junction_ids, scenario
+
+_AGENTS = junction_ids(NetworkLayout.GRID_2X2)
 
 
 def test_neighbor_block_keeps_the_local_vector_and_zeros_a_missing_side() -> None:
@@ -77,13 +99,13 @@ def test_truncation_bootstraps_and_termination_does_not() -> None:
 
 
 def test_shared_policy_is_one_module_and_independent_policies_are_not() -> None:
-    shared = _make_policy(True, False, (32, 32), seed=0)
+    shared = _make_policy(_AGENTS, True, False, (32, 32), seed=0)
     assert shared.modules()[0] is shared._nets["A0"]
     assert shared._nets["A0"] is shared._nets["B1"]
     zeros = np.zeros(OBS_DIM, dtype=np.float32)
     assert shared.action("A0", zeros) == shared.action("B1", zeros)
 
-    separate = _make_policy(False, False, (32, 32), seed=0)
+    separate = _make_policy(_AGENTS, False, False, (32, 32), seed=0)
     assert separate._nets["A0"] is not separate._nets["B1"]
     with torch.no_grad():
         separate._nets["A0"].policy_head.bias.copy_(torch.tensor([5.0, 0.0]))
@@ -92,7 +114,7 @@ def test_shared_policy_is_one_module_and_independent_policies_are_not() -> None:
 
 
 def test_an_independent_update_does_not_change_the_other_intersection(tmp_path: Path) -> None:
-    policy = _make_policy(False, False, (32, 32), seed=1)
+    policy = _make_policy(_AGENTS, False, False, (32, 32), seed=1)
     batch = _fake_rollout(OBS_DIM)
     before = {
         agent: {key: value.clone() for key, value in net.state_dict().items()}
@@ -128,7 +150,7 @@ def test_an_independent_update_does_not_change_the_other_intersection(tmp_path: 
 
 
 def test_a_shared_update_consumes_every_agents_columns() -> None:
-    policy = _make_policy(True, False, (32, 32), seed=2)
+    policy = _make_policy(_AGENTS, True, False, (32, 32), seed=2)
     batch = _fake_rollout(OBS_DIM)
     columns = agent_columns(batch["rewards"])
     assert columns.shape[1] == 2 * 4
@@ -153,7 +175,7 @@ def test_a_shared_update_consumes_every_agents_columns() -> None:
 
 def test_grid_training_refuses_one_intersection(tmp_path: Path) -> None:
     single = scenario(NetworkLayout.SINGLE, DemandName.BALANCED)
-    with pytest.raises(ValueError, match="2x2"):
+    with pytest.raises(ValueError, match="grid layout"):
         train_grid(
             single,
             tmp_path,
@@ -213,7 +235,7 @@ def test_a_finished_episode_drops_its_return() -> None:
 
 
 def test_a_checkpoint_round_trips_the_return_scale(tmp_path: Path) -> None:
-    policy = _make_policy(True, False, (8,), 0)
+    policy = _make_policy(_AGENTS, True, False, (8,), 0)
     policy.return_scale = {
         "clip": 10.0,
         "count": [3.0],
@@ -226,7 +248,7 @@ def test_a_checkpoint_round_trips_the_return_scale(tmp_path: Path) -> None:
     policy.save(path)
     loaded = GridPolicy.load(path)
     assert loaded.return_scale == policy.return_scale
-    bare = _make_policy(True, False, (8,), 0)
+    bare = _make_policy(_AGENTS, True, False, (8,), 0)
     bare_path = tmp_path / "bare.pt"
     bare.save(bare_path)
     assert GridPolicy.load(bare_path).return_scale is None
@@ -246,3 +268,140 @@ def _fake_rollout(obs_dim: int) -> dict[str, np.ndarray]:
         "rewards": generator.normal(size=shape),
         "values": generator.normal(size=shape),
     }
+
+
+def test_forced_decisions_are_left_out_of_the_policy_loss_but_not_the_value_loss() -> None:
+    def updated(can_switch: np.ndarray | None, forced_action: int) -> dict[str, torch.Tensor]:
+        policy = _make_policy(_AGENTS, True, False, (8,), 0)
+        columns = {key: agent_columns(value) for key, value in _fake_rollout(OBS_DIM).items()}
+        count = columns["actions"].size
+        mask = np.arange(count).reshape(columns["actions"].shape) % 2 == 0
+        columns["actions"] = np.where(mask, columns["actions"], forced_action)
+        if can_switch is not None:
+            columns["can_switch"] = mask
+        torch.manual_seed(0)
+        _update(
+            policy.modules()[0],
+            torch.optim.Adam(policy.modules()[0].parameters(), lr=3e-3),
+            columns,
+            n_epochs=1,
+            batch_size=count,
+            clip_range=0.2,
+            ent_coef=0.0,
+            vf_coef=0.5,
+            max_grad_norm=0.5,
+            gamma=0.99,
+            gae_lambda=0.95,
+            normalize_advantage=True,
+        )
+        return policy.modules()[0].policy_head.state_dict()
+
+    masked = np.array(True)
+    # What was asked for on a forced step cannot move the masked policy.
+    assert torch.equal(updated(masked, 0)["weight"], updated(masked, 1)["weight"])
+    assert not torch.equal(updated(None, 0)["weight"], updated(None, 1)["weight"])
+
+
+def test_discount_keeps_its_horizon_in_seconds() -> None:
+    assert discount_for_interval(5) == (0.99, 0.95)
+    gamma, gae_lambda = discount_for_interval(2)
+    assert gamma ** (10 / 2) == pytest.approx(0.99 ** (10 / 5))
+    assert gae_lambda ** (10 / 2) == pytest.approx(0.95 ** (10 / 5))
+
+
+def test_shared_rewards_add_the_weighted_neighbors() -> None:
+    rewards = {"A0": -1.0, "A1": -2.0, "B0": -4.0}
+    neighbors = {"A0": ("A1", "B0"), "A1": ("A0",), "B0": ("A0",)}
+    assert share_rewards(rewards, neighbors, 0.5) == {"A0": -4.0, "A1": -2.5, "B0": -4.5}
+    assert share_rewards(rewards, neighbors, 0.0) == rewards
+
+
+def test_grid_critic_sees_the_whole_grid_and_the_policy_does_not(tmp_path: Path) -> None:
+    policy = _make_policy(_AGENTS, True, False, (8,), 0, grid_critic=True)
+    obs = np.random.default_rng(0).random((1, 4, OBS_DIM), dtype=np.float32)
+    changed = obs.copy()
+    changed[0, 3] += 1.0
+    assert grid_view(obs).shape == (1, 4, policy.critic_dim)
+    _actions, _log_probs, values = policy.act(grid_view(obs), True)
+    _actions, _log_probs, moved = policy.act(grid_view(changed), True)
+    assert values[0, 0] != moved[0, 0]
+    net = policy.modules()[0]
+    rows = [torch.as_tensor(grid_view(item)[0, 0]) for item in (obs, changed)]
+    assert torch.equal(net.actor(rows[0][:OBS_DIM]), net.forward(rows[1])[0])
+    # A saved policy acts on the local vector alone, on this grid or a larger one.
+    policy.save(tmp_path / "seed-0.pt")
+    loaded = GridPolicy.load(tmp_path / "seed-0.pt")
+    moved_to = loaded.remount(junction_ids(NetworkLayout.GRID_3X3))
+    assert moved_to.action("C2", obs[0, 0]) == policy.action("A0", obs[0, 0])
+
+
+def _quarter_turn(obs: np.ndarray) -> np.ndarray:
+    """The same traffic with northbound cars now eastbound, eastbound southbound, and so on."""
+
+    turned = obs.copy()
+    turned[[PHASE_NS, PHASE_EW]] = obs[[PHASE_EW, PHASE_NS]]
+    for start, stop in (
+        (DENSITY_START, QUEUE_START),
+        (QUEUE_START, GREEN_ELAPSED),
+        (GRID_OBS_DIM, PHASE_OBS_DIM),
+        (PHASE_OBS_DIM, CELL_OBS_DIM),
+        (NEIGHBOR_CELL_OBS_DIM, SPEED_OBS_DIM),
+    ):
+        turned[start:stop] = np.roll(obs[start:stop].reshape(4, -1), 1, axis=0).reshape(-1)
+    signals = turned[GRID_OBS_DIM:PHASE_OBS_DIM].reshape(4, SIGNAL_DIM)
+    signals[:, :2] = signals[:, 1::-1].copy()
+    # The neighbors turn, and so do the approaches of each neighbor.
+    around = slice(CELL_OBS_DIM, NEIGHBOR_CELL_OBS_DIM)
+    streets = obs[around].reshape(-1, 4, N_STREET_CELLS)
+    turned[around] = np.roll(np.roll(streets, 1, axis=0), 1, axis=1).reshape(-1)
+    return turned
+
+
+@pytest.mark.parametrize(
+    ("neighbor_cells", "lane_speeds"), [(False, False), (True, False), (True, True)]
+)
+def test_the_approach_network_turns_with_the_grid(
+    tmp_path: Path, neighbor_cells: bool, lane_speeds: bool
+) -> None:
+    policy = _make_policy(
+        _AGENTS,
+        True,
+        True,
+        (8, 8),
+        0,
+        neighbor_phase=True,
+        lane_cells=True,
+        neighbor_cells=neighbor_cells,
+        lane_speeds=lane_speeds,
+        approach_net=True,
+    )
+    obs = np.random.default_rng(0).random(policy.obs_dim, dtype=np.float32)
+    obs[[PHASE_NS, PHASE_EW]] = (1.0, 0.0)
+    rows = torch.as_tensor(np.stack([obs, _quarter_turn(obs)]))
+    net = policy.modules()[0]
+    log_prob, _entropy, values = net.evaluate(rows, torch.tensor([PHASE_NS, PHASE_EW]))
+    assert log_prob[0].item() == pytest.approx(log_prob[1].item())
+    assert log_prob[0].item() != pytest.approx(math.log(0.5), abs=1e-9)
+    assert values[0].item() == pytest.approx(values[1].item())
+    # A car on any approach, near the stop line or on the street before it, changes the choice.
+    seen = [PHASE_OBS_DIM + slot * N_CELLS + cell for slot in range(4) for cell in (0, N_CELLS - 1)]
+    if neighbor_cells:
+        # So does a car at any neighbor, unless it is on the street that leads here. Those
+        # cars are already on this junction's own approach.
+        seen += [
+            CELL_OBS_DIM + (4 * neighbor + slot) * N_STREET_CELLS
+            for neighbor in range(4)
+            for slot in range(4)
+            if slot != (neighbor + 2) % 4
+        ]
+    if lane_speeds:
+        seen += [NEIGHBOR_CELL_OBS_DIM + slot * N_CELLS for slot in range(4)]
+    for position in seen:
+        moved = rows[0].clone()
+        moved[position] += 1.0
+        changed, _entropy, _value = net.evaluate(moved[None], torch.tensor([PHASE_NS]))
+        assert changed.item() != log_prob[0].item()
+    policy.save(tmp_path / "seed-0.pt")
+    loaded = GridPolicy.load(tmp_path / "seed-0.pt").remount(junction_ids(NetworkLayout.GRID_3X3))
+    batch = np.stack([obs] * 9)[None]
+    assert loaded.act(batch, True)[2][0, 8] == pytest.approx(values[0].item())

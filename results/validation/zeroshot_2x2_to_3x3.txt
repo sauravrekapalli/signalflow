@@ -1,0 +1,13 @@
+grid_3x3-balanced fixed_tuned mean=7.877 std=0.000 p95=18.824 seeds: 7.877
+grid_3x3-balanced checkpoints/ppo_neighbors/grid_3x3-balanced mean=10.813 std=0.291 p95=24.562 seeds: 11.119 10.540 10.780
+grid_3x3-balanced checkpoints/ppo_neighbors/grid_2x2-balanced mean=10.186 std=0.185 p95=22.043 seeds: 10.281 10.030 10.182 9.993 10.442
+grid_3x3-balanced checkpoints/ppo_neighbors_phase/grid_2x2-balanced mean=9.596 std=0.098 p95=20.580 seeds: 9.545 9.519 9.757 9.620 9.541
+grid_3x3-balanced checkpoints/ppo_neighbors_phase_2s_skip/grid_2x2-balanced mean=8.832 std=0.164 p95=19.643 seeds: 8.615 8.961 8.984 8.701 8.898
+grid_3x3-rush_ew fixed_tuned mean=10.925 std=0.000 p95=22.211 seeds: 10.925
+grid_3x3-rush_ew checkpoints/ppo_neighbors/grid_3x3-rush_ew mean=15.036 std=0.155 p95=46.801 seeds: 14.875 15.186 15.048
+grid_3x3-rush_ew checkpoints/ppo_neighbors/grid_2x2-rush_ew mean=15.102 std=0.194 p95=47.189 seeds: 15.074 14.964 15.306 14.871 15.293
+grid_3x3-rush_ew checkpoints/ppo_neighbors_phase/grid_2x2-rush_ew mean=14.094 std=0.203 p95=38.005 seeds: 14.430 13.917 13.953 14.070 14.102
+grid_3x3-rush_ew checkpoints/ppo_neighbors_phase_2s_skip/grid_2x2-rush_ew mean=14.078 std=0.079 p95=40.070 seeds: 13.991 14.074 14.056 14.207 14.060
+grid_3x3-shifting fixed_tuned mean=12.505 std=0.000 p95=31.896 seeds: 12.505
+grid_3x3-shifting fixed_switching mean=10.271 std=0.000 p95=21.408 seeds: 10.271
+grid_3x3-shifting checkpoints/ppo_neighbors_phase_2s_skip/grid_2x2-shifting mean=12.546 std=0.269 p95=32.110 seeds: 12.344 12.640 12.900 12.218 12.625

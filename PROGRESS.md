@@ -137,3 +137,19 @@ The grid reward is now the time loss on every lane the junction owns, including 
 The waiting-reward rush numbers, for the comparison, are independent 13.025 s (std 0.371), shared 13.190 s (std 0.248), and neighbors 13.531 s (std 0.290). Mean p95 is 29.328 s, 29.500 s, and 30.096 s. Those weight files are not in the tree. The records store their sha256 and `total_timesteps` 153600. The unnormalized time-loss weights are in the tree.
 
 The value head on that run is a constant (-475.76, std 0) and the explained variance is about 0. Training now divides the grid reward by the running std of the discounted return. A shared smoke of 65,536 steps, seed 0, on held-out seed 900000000 switched on 0.717 of balanced decisions and scored 9.641 s mean (p95 21.35 s) against the 10 s plan's 20.210 s on that seed. `scripts/run_m5_norm_mac.sh` is the full retrain. It has not been scored.
+
+## Milestone 7
+
+`NetworkLayout` carries `grid_size` and `is_grid`. `GRID_3X3` is an official layout (`A0`..`C2`). `GridEnv` and grid PPO accept any `layout.is_grid` scenario. Shared and neighbor checkpoints remount onto another grid size for zero-shot eval (`--allow-transfer`). `scripts/run_m7_3x3_mac.sh` runs baselines, 2x2→3x3 zero-shot, 3x3 training (102400 steps, seeds 0–2), and held-out scoring into `results/heldout_grid_3x3.md`. Linux smoke: 3x3 decision steps were about 1.84×–2.38× a 2x2 step; the Mac script sizes the budget for roughly 2–2.5 hours on an M2 Pro. Full training is local only.
+
+The Mac run took `wall_seconds=8032`. It scored the 3x3 with fixed plans copied from the 2x2. The balanced copy was the 30/30 program, so `fixed_tuned` equalled `fixed_time` at 50.067 s, and rush was 25.002 s. Against those rows every learned arm looked like a win.
+
+The 3x3 plans are now tuned on training seeds 0, 1, and 2. Balanced is 11/11 with offset 15 on both axes. Rush is 10/14 with offset 16 on both axes. `results/tuning/grid_3x3.md` lists every plan scored. The four baselines were re-scored on the held-out seeds. Fixed time, max-pressure, and random reproduced their old numbers. `fixed_tuned` is 7.917 s balanced (p95 18.786 s) and 10.923 s rush (p95 22.360 s).
+
+That reverses the comparison. The best learned balanced policy is the transferred 2x2 neighbors policy at 10.299 s. The best on rush is the 3x3 neighbors policy at 15.065 s. No learned policy beats `fixed_tuned` on either scenario, on the mean or the p95. No policy was retrained.
+
+The 2x2 plan has the same gap. Its search picked the split at offset 0 and only then tried offsets, so it never scored a short cycle with a half-cycle offset. On training seeds 0, 1, and 2, 10/10 with offset 14 on both axes scores 7.660 s against 20.025 s for the frozen balanced plan. 10/14 with offset 16 scores 9.714 s against 12.830 s on rush.
+
+## Improving the grid policy
+
+The 2x2 plans are retuned with the joint search. Balanced is 10/10 with offset 14 on both axes and scores 7.671 s on the held-out seeds (p95 18.166 s). Rush is 10/14 with offset 16 and scores 9.336 s (p95 20.008 s). The old plans scored 19.672 s and 12.631 s. The best learned 2x2 arms, 8.724 s and 10.673 s, no longer beat fixed timing. `results/heldout_grid_timeloss_norm.md` has the new row. The two older 2x2 tables keep the plans they were scored with.

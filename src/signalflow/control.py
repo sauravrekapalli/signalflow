@@ -12,6 +12,7 @@ from pathlib import Path
 
 from signalflow.controllers import SignalController
 from signalflow.domain import (
+    MIN_GREEN_S,
     DemandName,
     EvalSeed,
     NetworkLayout,
@@ -41,6 +42,7 @@ def signal_trace(
     layout: NetworkLayout,
     seconds: int,
     work_dir: Path,
+    min_green_s: int = MIN_GREEN_S,
 ) -> dict[str, tuple[str, ...]]:
     """What each light showed, with no demand. Used to check the schedule on SUMO."""
 
@@ -49,6 +51,7 @@ def signal_trace(
         demand=DemandName.BALANCED,
         horizon_s=seconds,
         insert_end_s=0,
+        min_green_s=min_green_s,
     )
     _trips, shown = _simulate(scenario, TrainSeed(0), work_dir, controller)
     return shown
@@ -86,7 +89,7 @@ def _simulate(
             }
             for tls_id in tls_ids:
                 requested = controller.request(time_s, tls_id, states[tls_id], pressures[tls_id])
-                states[tls_id] = advance(states[tls_id], requested)
+                states[tls_id] = advance(states[tls_id], requested, scenario.min_green_s)
             traci.simulationStep()
     if not tripinfo_path.is_file():
         raise SumoFailed("SUMO did not write tripinfo")

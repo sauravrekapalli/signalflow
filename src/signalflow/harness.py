@@ -9,6 +9,7 @@ The seed check runs before a directory is created and before SUMO starts.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,6 @@ from signalflow.domain import (
     MIN_GREEN_S,
     YELLOW_S,
     ControllerName,
-    Direction,
     EvalSeed,
     NetworkLayout,
     Scenario,
@@ -25,7 +25,7 @@ from signalflow.domain import (
 )
 from signalflow.evaluate import BASELINE_CONTROLLERS, score_episode
 from signalflow.metrics import summarize
-from signalflow.observe import GRID_OBS_DIM, OBS_DIM
+from signalflow.observe import OBS_DIM, grid_obs_dim
 from signalflow.policy import load_policy, run_policy_episode
 from signalflow.records import (
     SCHEMA,
@@ -38,9 +38,9 @@ from signalflow.records import (
     write_record,
 )
 from signalflow.runner import git_commit, sumo_version
-from signalflow.scenarios import GREEN_S, probability
+from signalflow.scenarios import GREEN_S, rate_rows
 from signalflow.scoring import aggregate, spread
-from signalflow.tuned_plans import tuned_plan
+from signalflow.tuned_plans import switching_plans, tuned_plan
 
 _OVER_DEMAND = "demand_seeds"
 _OVER_TRAINING = "training_seeds"
@@ -54,8 +54,14 @@ def evaluate_controller(
     *,
     checkpoints: tuple[Path, ...] = (),
     deterministic: bool = True,
+    allow_transfer: bool = False,
+    label: str | None = None,
 ) -> EvalRecord:
-    """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written."""
+    """Score ``kind`` on ``seeds``. Refuses a training seed before any file is written.
+
+    ``allow_transfer`` lets a shared or neighbor checkpoint trained on another
+    grid layout remount onto ``scenario``. Independent policies refuse transfer.
+    """
 
     require_eval_seeds(seeds)
     learned = (
@@ -71,8 +77,8 @@ def evaluate_controller(
             ControllerName.PPO_SHARED,
             ControllerName.PPO_NEIGHBORS,
         )
-        if grid and scenario.layout is not NetworkLayout.GRID_2X2:
-            raise ValueError(f"{kind.value} is evaluated on the 2x2")
+        if grid and not scenario.layout.is_grid:
+            raise ValueError(f"{kind.value} is evaluated on a grid layout")
         if not grid and scenario.layout is not NetworkLayout.SINGLE:
             raise ValueError("PPO is evaluated on the single-intersection environment")
         if not checkpoints:
@@ -84,8 +90,10 @@ def evaluate_controller(
             work_dir,
             checkpoints,
             deterministic=deterministic,
+            allow_transfer=allow_transfer,
+            label=label,
         )
-    if kind not in BASELINE_CONTROLLERS:
+    if kind not in (*BASELINE_CONTROLLERS, ControllerName.FIXED_SWITCHING):
         raise ValueError(f"{kind.value} is not a baseline")
     scores = tuple(
         score_episode(kind, scenario, seed, work_dir / str(seed.value)) for seed in seeds
@@ -153,18 +161,39 @@ def _evaluate_learned(
     checkpoints: tuple[Path, ...],
     *,
     deterministic: bool,
+    allow_transfer: bool = False,
+    label: str | None = None,
 ) -> EvalRecord:
+    from signalflow.scenarios import junction_ids, scenario_by_name
+
     runs: list[TrainingRun] = []
     settings: list[dict[str, Any]] = []
+    transfer_from: str | None = None
     for checkpoint in checkpoints:
         sidecar = _read_sidecar(checkpoint)
-        if sidecar["scenario"] != scenario.name:
-            raise ValueError(
-                f"{checkpoint} was trained on {sidecar['scenario']}, not {scenario.name}"
-            )
+        trained_name = str(sidecar["scenario"])
+        transferring = trained_name != scenario.name
+        if transferring:
+            if not allow_transfer:
+                raise ValueError(f"{checkpoint} was trained on {trained_name}, not {scenario.name}")
+            if kind not in (ControllerName.PPO_SHARED, ControllerName.PPO_NEIGHBORS):
+                raise ValueError("zero-shot transfer needs a shared or neighbor policy")
+            trained = scenario_by_name(trained_name)
+            if not trained.layout.is_grid or not scenario.layout.is_grid:
+                raise ValueError("zero-shot transfer is between grid layouts")
+            if transfer_from is None:
+                transfer_from = trained.layout.value
+            elif transfer_from != trained.layout.value:
+                raise ValueError("all transfer checkpoints must share one source layout")
         interval = int(sidecar["decision_interval_s"])
         obs_dim = sidecar.get("observation_dim")
-        expected_dim = GRID_OBS_DIM if kind is ControllerName.PPO_NEIGHBORS else OBS_DIM
+        expected_dim = grid_obs_dim(
+            kind is ControllerName.PPO_NEIGHBORS,
+            bool(sidecar.get("options", {}).get("neighbor_phase", False)),
+            bool(sidecar.get("options", {}).get("lane_cells", False)),
+            bool(sidecar.get("options", {}).get("neighbor_cells", False)),
+            bool(sidecar.get("options", {}).get("lane_speeds", False)),
+        )
         if obs_dim != expected_dim:
             raise ValueError(
                 f"{checkpoint} observation_dim is {obs_dim}, expected {expected_dim}. "
@@ -192,6 +221,8 @@ def _evaluate_learned(
                 raise ValueError(
                     f"{checkpoint} network observes {model.obs_dim}, sidecar says {obs_dim}"
                 )
+            if transferring:
+                model = model.remount(junction_ids(scenario.layout))
         else:
             model = load_policy(checkpoint)
         scores: list[SeedScore] = []
@@ -230,27 +261,36 @@ def _evaluate_learned(
                 summary=_block(tuple(scores), _OVER_DEMAND),
             )
         )
-        settings.append(
-            {
-                "algorithm_seed": int(sidecar["algorithm_seed"]),
-                "checkpoint_sha256": digest,
-                "decision_interval_s": interval,
-                "deterministic_eval": deterministic,
-                "hyperparameters": sidecar["hyperparameters"],
-                "observation_dim": OBS_DIM,
-                "total_timesteps": int(sidecar["total_timesteps"]),
-                "demand_pool": list(sidecar["demand_pool"]),
-            }
-        )
-    config = _identity(
-        kind,
-        scenario,
-        seeds,
-        {"checkpoints": settings, "deterministic_eval": deterministic},
-    )
+        row = {
+            "algorithm_seed": int(sidecar["algorithm_seed"]),
+            "checkpoint_sha256": digest,
+            "decision_interval_s": interval,
+            "deterministic_eval": deterministic,
+            "hyperparameters": sidecar["hyperparameters"],
+            "observation_dim": int(obs_dim) if obs_dim is not None else OBS_DIM,
+            "total_timesteps": int(sidecar["total_timesteps"]),
+            "demand_pool": list(sidecar["demand_pool"]),
+            "trained_scenario": trained_name,
+        }
+        if "options" in sidecar:
+            row["options"] = sidecar["options"]
+        if transferring:
+            row["transfer"] = True
+            row["source_layout"] = transfer_from
+        settings.append(row)
+    controller_label = label or kind.value
+    if transfer_from is not None:
+        controller_label = f"{controller_label}_zeroshot_{transfer_from}"
+    identity_settings: dict[str, Any] = {
+        "checkpoints": settings,
+        "deterministic_eval": deterministic,
+    }
+    if transfer_from is not None:
+        identity_settings["transfer_from"] = transfer_from
+    config = _identity(kind, scenario, seeds, identity_settings)
     return EvalRecord(
         schema=SCHEMA,
-        controller=kind.value,
+        controller=controller_label,
         scenario=scenario.name,
         seeds=tuple(seed.value for seed in seeds),
         git_commit=git_commit(),
@@ -297,13 +337,12 @@ def _identity(
             "horizon_s": scenario.horizon_s,
             "insert_end_s": scenario.insert_end_s,
             "layout": scenario.layout.value,
-            "rates": [
-                {
-                    "direction": direction.value,
-                    "probability": probability(scenario.demand, direction),
-                }
-                for direction in Direction
-            ],
+            "rates": rate_rows(scenario),
+            # Named only when it is not the first version's, whose recorded hashes stay valid.
+            **(
+                {"min_green_s": scenario.min_green_s} if scenario.min_green_s != MIN_GREEN_S else {}
+            ),
+            **({"imperfect_drivers": True} if scenario.imperfect_drivers else {}),
         },
         "seeds": [seed.value for seed in seeds],
         "settings": settings,
@@ -315,26 +354,23 @@ def _baseline_settings(kind: ControllerName, scenario: Scenario) -> dict[str, An
     if kind is ControllerName.FIXED_TIME:
         return {"program": "static", "green_s": GREEN_S, "yellow_s": YELLOW_S, "offset_s": 0}
     if kind is ControllerName.FIXED_TUNED:
-        plan = tuned_plan(scenario)
-        return {
-            "ns_green_s": plan.ns_green_s,
-            "ew_green_s": plan.ew_green_s,
-            "ew_offset_s": plan.ew_offset_s,
-            "ns_offset_s": plan.ns_offset_s,
-            "yellow_s": YELLOW_S,
-        }
+        return {**asdict(tuned_plan(scenario)), "yellow_s": YELLOW_S}
+    if kind is ControllerName.FIXED_SWITCHING:
+        plans = switching_plans(scenario)
+        rows = [{"start_s": start_s, **asdict(plan)} for start_s, plan in plans]
+        return {"plans": rows, "yellow_s": YELLOW_S}
     if kind is ControllerName.MAX_PRESSURE:
         return {
             "rule": "through_halting_difference",
             "tie": "keep_current",
-            "min_green_s": MIN_GREEN_S,
+            "min_green_s": scenario.min_green_s,
             "max_green_s": MAX_GREEN_S,
             "yellow_s": YELLOW_S,
         }
     if kind is ControllerName.RANDOM:
         return {
             "draw": "one_bernoulli_per_second",
-            "min_green_s": MIN_GREEN_S,
+            "min_green_s": scenario.min_green_s,
             "max_green_s": MAX_GREEN_S,
             "yellow_s": YELLOW_S,
         }

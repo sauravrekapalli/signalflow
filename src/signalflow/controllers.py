@@ -11,6 +11,7 @@ id order. Random draws depend on that order.
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Protocol
 from signalflow.domain import (
     MAX_GREEN_S,
     MIN_GREEN_S,
+    SHORT_MIN_GREEN_S,
     YELLOW_S,
     ControllerName,
     EvalSeed,
@@ -49,11 +51,11 @@ class SignalController(Protocol):
 class FixedPlan:
     """One green split and a two-axis offset.
 
-    ``ew_offset_s`` advances column B. ``ns_offset_s`` advances row 1.
-    ``B1`` gets the sum. Positive means that junction's clock is ahead, so
-    its green starts earlier. An eastbound wave delays column B, which is a
-    negative east-west offset. The cycle length is the two greens plus two
-    yellows. It is not a separate knob.
+    ``ew_offset_s`` is the per-column advance (column A is 0, B is one step,
+    C is two). ``ns_offset_s`` is the per-row advance (row 0 is 0). Positive
+    means that junction's clock is ahead, so its green starts earlier. An
+    eastbound wave uses a negative east-west offset. The cycle length is the
+    two greens plus two yellows. It is not a separate knob.
     """
 
     ns_green_s: int
@@ -75,27 +77,71 @@ class FixedPlan:
         return self.ns_green_s + self.ew_green_s + 2 * YELLOW_S
 
     def offset_for(self, tls_id: str) -> int:
-        if len(tls_id) < 2 or not tls_id[0].isalpha() or not tls_id[1:].isdigit():
-            raise ValueError(f"unexpected traffic light id {tls_id}")
-        offset = 0
-        if tls_id[0] != "A":
-            offset += self.ew_offset_s
-        if int(tls_id[1:]) != 0:
-            offset += self.ns_offset_s
-        return offset
+        column, row = _column_and_row(tls_id)
+        return column * self.ew_offset_s + row * self.ns_offset_s
+
+    def timing_for(self, tls_id: str) -> tuple[int, int, int]:
+        """North-south green, east-west green, and offset at one junction."""
+
+        return self.ns_green_s, self.ew_green_s, self.offset_for(tls_id)
+
+
+@dataclass(frozen=True, slots=True)
+class GridPlan:
+    """One cycle, with a split and an offset for every junction.
+
+    Both tuples follow ``junction_ids``: up column A, then column B. A positive
+    offset means what it means in ``FixedPlan``. Greens may be as short as the
+    second version of the benchmark allows.
+    """
+
+    cycle_s: int
+    ns_greens_s: tuple[int, ...]
+    offsets_s: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        count = len(self.ns_greens_s)
+        if count == 0 or math.isqrt(count) ** 2 != count or len(self.offsets_s) != count:
+            raise ValueError("a square grid needs one green and one offset per junction")
+        for ns_green_s in self.ns_greens_s:
+            for value in (ns_green_s, self.cycle_s - ns_green_s - 2 * YELLOW_S):
+                if not SHORT_MIN_GREEN_S <= value <= MAX_GREEN_S:
+                    raise ValueError(f"greens must be in [{SHORT_MIN_GREEN_S}, {MAX_GREEN_S}]")
+
+    def timing_for(self, tls_id: str) -> tuple[int, int, int]:
+        """North-south green, east-west green, and offset at one junction."""
+
+        column, row = _column_and_row(tls_id)
+        rows = math.isqrt(len(self.ns_greens_s))
+        if column >= rows or row >= rows:
+            raise ValueError(f"the plan has no junction {tls_id}")
+        index = column * rows + row
+        ns_green_s = self.ns_greens_s[index]
+        return ns_green_s, self.cycle_s - ns_green_s - 2 * YELLOW_S, self.offsets_s[index]
+
+
+def _column_and_row(tls_id: str) -> tuple[int, int]:
+    if len(tls_id) < 2 or not tls_id[0].isalpha() or not tls_id[1:].isdigit():
+        raise ValueError(f"unexpected traffic light id {tls_id}")
+    column = ord(tls_id[0]) - ord("A")
+    row = int(tls_id[1:])
+    if column < 0 or row < 0:
+        raise ValueError(f"unexpected traffic light id {tls_id}")
+    return column, row
 
 
 class FixedPlanController:
-    """Play ``plan`` at every junction. Offsets differ. The split does not."""
+    """Play ``plan`` at every junction. A ``FixedPlan`` has one split for all of them."""
 
     name = ControllerName.FIXED_TUNED
     reads_pressure = False
 
-    def __init__(self, plan: FixedPlan) -> None:
+    def __init__(self, plan: FixedPlan | GridPlan) -> None:
         self.plan = plan
 
     def initial_state(self, tls_id: str) -> SignalState:
-        return state_at(self.plan.offset_for(tls_id), self.plan.ns_green_s, self.plan.ew_green_s)
+        ns_green_s, ew_green_s, offset_s = self.plan.timing_for(tls_id)
+        return state_at(offset_s, ns_green_s, ew_green_s)
 
     def request(
         self,
@@ -105,11 +151,38 @@ class FixedPlanController:
         pressure: Mapping[GreenPhase, int],
     ) -> GreenPhase:
         del state, pressure
-        return scheduled_request(
-            time_s + self.plan.offset_for(tls_id),
-            self.plan.ns_green_s,
-            self.plan.ew_green_s,
-        )
+        ns_green_s, ew_green_s, offset_s = self.plan.timing_for(tls_id)
+        return scheduled_request(time_s + offset_s, ns_green_s, ew_green_s)
+
+
+class SwitchingPlanController:
+    """Play one fixed plan per stretch of the hour, switched by the clock.
+
+    This controller is told when demand changes. ``advance`` still inserts
+    yellow and min green, so a switch cannot show an illegal light.
+    """
+
+    name = ControllerName.FIXED_SWITCHING
+    reads_pressure = False
+
+    def __init__(self, plans: tuple[tuple[int, FixedPlan | GridPlan], ...]) -> None:
+        starts = [start_s for start_s, _plan in plans]
+        if not starts or starts[0] != 0 or starts != sorted(set(starts)):
+            raise ValueError("plans must start at 0 and be in increasing time order")
+        self._plans = tuple((start_s, FixedPlanController(plan)) for start_s, plan in plans)
+
+    def initial_state(self, tls_id: str) -> SignalState:
+        return self._plans[0][1].initial_state(tls_id)
+
+    def request(
+        self,
+        time_s: int,
+        tls_id: str,
+        state: SignalState,
+        pressure: Mapping[GreenPhase, int],
+    ) -> GreenPhase:
+        active = [plan for start_s, plan in self._plans if start_s <= time_s][-1]
+        return active.request(time_s, tls_id, state, pressure)
 
 
 class MaxPressureController:

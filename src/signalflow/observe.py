@@ -10,10 +10,13 @@ are training signals. The results table is tripinfo ``timeLoss``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+
 import numpy as np
 
 from signalflow.domain import (
     MAX_GREEN_S,
+    MIN_GREEN_S,
     Changing,
     Direction,
     GreenPhase,
@@ -45,6 +48,51 @@ OBS_DIM = GREEN_ELAPSED + 1
 APPROACH_ORDER = (Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST)
 NEIGHBOR_DIM = N_APPROACHES * len(APPROACH_ORDER)
 GRID_OBS_DIM = OBS_DIM + NEIGHBOR_DIM
+# Optional second neighbor block: each neighbor's phase one-hot, yellow flag, and
+# elapsed green. Queues alone do not say when the neighbor will release a platoon.
+SIGNAL_DIM = 4
+PHASE_OBS_DIM = GRID_OBS_DIM + SIGNAL_DIM * len(APPROACH_ORDER)
+# Optional third neighbor block: where the cars are. One count for a whole lane cannot
+# tell a car 2 s from the stop line from one 13 s away, and the switch depends on that.
+# Each approach is cut into cells one second of free travel long, counted back from the
+# stop line through the junction behind it and the street that feeds it (393 m at most).
+CELL_M = 13.89
+N_CELLS = 29
+CELL_OBS_DIM = PHASE_OBS_DIM + N_CELLS * N_APPROACHES
+# Optional fourth neighbor block: the cells next to each neighbor's stop lines. The cars
+# that cross ahead and behind say when that signal will change.
+N_STREET_CELLS = 14
+NEIGHBOR_CELL_OBS_DIM = CELL_OBS_DIM + N_STREET_CELLS * N_APPROACHES * len(APPROACH_ORDER)
+# Optional fifth neighbor block: how slow the cars in the lane cells are. When drivers
+# differ, where a car is does not say when it will reach the stop line.
+SPEED_OBS_DIM = NEIGHBOR_CELL_OBS_DIM + N_CELLS * N_APPROACHES
+
+
+def grid_obs_dim(
+    neighbors: bool,
+    neighbor_phase: bool,
+    lane_cells: bool = False,
+    neighbor_cells: bool = False,
+    lane_speeds: bool = False,
+) -> int:
+    if neighbor_phase and not neighbors:
+        raise ValueError("neighbor phase needs the neighbor queues")
+    if lane_cells and not neighbor_phase:
+        raise ValueError("lane cells need the neighbor phase")
+    if neighbor_cells and not lane_cells:
+        raise ValueError("neighbor cells need the lane cells")
+    if lane_speeds and not neighbor_cells:
+        raise ValueError("lane speeds need the neighbor cells")
+    if lane_speeds:
+        return SPEED_OBS_DIM
+    if neighbor_cells:
+        return NEIGHBOR_CELL_OBS_DIM
+    if lane_cells:
+        return CELL_OBS_DIM
+    if neighbor_phase:
+        return PHASE_OBS_DIM
+    return GRID_OBS_DIM if neighbors else OBS_DIM
+
 
 _SPACING_M = VEHICLE_LENGTH_M + MIN_GAP_M
 
@@ -55,7 +103,7 @@ def lane_capacity(length_m: float) -> float:
     return length_m / _SPACING_M
 
 
-def occupancy(count: int, length_m: float) -> float:
+def occupancy(count: float, length_m: float) -> float:
     """Count divided by how many stopped cars fit, clipped to [0, 1]."""
 
     if count < 0:
@@ -68,6 +116,7 @@ def observation_vector(
     density: tuple[float, ...],
     queue: tuple[float, ...],
     horizon_s: int = 1,
+    min_green_s: int = MIN_GREEN_S,
 ) -> np.ndarray:
     """Float32 vector in ``[0, 1]`` for one intersection.
 
@@ -94,7 +143,7 @@ def observation_vector(
     values = [
         1.0 if phase is GreenPhase.NS else 0.0,
         1.0 if phase is GreenPhase.EW else 0.0,
-        1.0 if min_green_open(state, horizon_s) else 0.0,
+        1.0 if min_green_open(state, horizon_s, min_green_s) else 0.0,
         transitioning,
         *density,
         *queue,
@@ -134,6 +183,84 @@ def neighbor_observation(
     if vector.shape != (GRID_OBS_DIM,) or float(vector.min()) < 0.0 or float(vector.max()) > 1.0:
         raise ValueError("neighbor observation left the unit box")
     return vector
+
+
+def signal_features(local: np.ndarray) -> tuple[float, ...]:
+    """Phase one-hot, yellow flag, and elapsed green, from a local vector."""
+
+    return tuple(float(local[i]) for i in (PHASE_NS, PHASE_EW, IN_TRANSITION, GREEN_ELAPSED))
+
+
+def append_neighbor_signals(
+    observed: np.ndarray, signals: tuple[tuple[float, ...] | None, ...]
+) -> np.ndarray:
+    """Add each neighbor's signal in ``APPROACH_ORDER``. A missing neighbor is zeros."""
+
+    if len(signals) != len(APPROACH_ORDER):
+        raise ValueError(f"expected {len(APPROACH_ORDER)} neighbor slots")
+    block = [value for slot in signals for value in (slot or (0.0,) * SIGNAL_DIM)]
+    vector = np.concatenate([observed, np.asarray(block, dtype=np.float32)])
+    if vector.shape != (PHASE_OBS_DIM,):
+        raise ValueError(f"expected {PHASE_OBS_DIM} features, got {vector.shape}")
+    return vector
+
+
+def slowness(speed_mps: float) -> float:
+    """1 for a stopped car, 0 for a car that crosses a cell in a second or less."""
+
+    return max(0.0, 1.0 - speed_mps / CELL_M)
+
+
+def cell_occupancy(
+    distances_m: Sequence[float], weights: Sequence[float] | None = None
+) -> np.ndarray:
+    """How full each cell of one approach is, nearest the stop line first.
+
+    A car is shared between the two nearest cell centers, so the vector moves
+    smoothly with the car. A cell holds ``occupancy`` of its own length. ``weights``
+    says how much each car counts, for example its ``slowness``. The default is 1.
+    """
+
+    counts = [0.0] * N_CELLS
+    weights = [1.0] * len(distances_m) if weights is None else weights
+    for distance_m, weight in zip(distances_m, weights, strict=True):
+        place = min(max(distance_m / CELL_M - 0.5, 0.0), N_CELLS - 1.0)
+        cell = int(place)
+        counts[cell] += weight * (1.0 - (place - cell))
+        if place > cell:
+            counts[cell + 1] += weight * (place - cell)
+    return np.asarray([occupancy(count, CELL_M) for count in counts], dtype=np.float32)
+
+
+def approach_cells(
+    distances_m: Sequence[Sequence[float]], weights: Sequence[Sequence[float]] | None = None
+) -> np.ndarray:
+    """``cell_occupancy`` of every approach of a junction, one after the other."""
+
+    weights = [None] * len(distances_m) if weights is None else weights
+    pairs = zip(distances_m, weights, strict=True)
+    return np.concatenate([cell_occupancy(cars, weight) for cars, weight in pairs])
+
+
+def neighbor_streets(cells: Iterable[np.ndarray | None]) -> np.ndarray:
+    """From each neighbor's lane cells, the ones on its four approach lanes.
+
+    Neighbors and their approaches are both in ``APPROACH_ORDER``. The edge of the grid
+    is ``None`` and reads as empty streets.
+    """
+
+    empty = np.zeros((N_APPROACHES, N_STREET_CELLS), dtype=np.float32)
+    streets = [
+        empty if own is None else own.reshape(N_APPROACHES, N_CELLS)[:, :N_STREET_CELLS]
+        for own in cells
+    ]
+    return np.concatenate(streets).reshape(-1)
+
+
+def can_switch(observations: np.ndarray) -> np.ndarray:
+    """True where the action can change the light: min green is open and it is not yellow."""
+
+    return (observations[..., MIN_GREEN] > 0.5) & (observations[..., IN_TRANSITION] < 0.5)
 
 
 def delay_reward(waiting_before: float, waiting_after: float) -> float:

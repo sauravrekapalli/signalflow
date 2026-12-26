@@ -5,6 +5,8 @@ from gymnasium.utils.env_checker import check_env
 
 from signalflow.domain import (
     MAX_GREEN_S,
+    MIN_GREEN_S,
+    SHORT_MIN_GREEN_S,
     YELLOW_S,
     DemandName,
     EvalSeed,
@@ -27,6 +29,7 @@ def _short(**overrides: object) -> SignalEnv:
         DemandName.BALANCED,
         horizon_s=int(overrides.get("horizon_s", 40)),
         insert_end_s=int(overrides.get("insert_end_s", 10)),
+        min_green_s=int(overrides.get("min_green_s", MIN_GREEN_S)),
     )
     return SignalEnv(
         spec,
@@ -99,6 +102,17 @@ def test_reset_observation_is_north_south_green(tmp_path: Path) -> None:
         )
     finally:
         env.close()
+
+
+def test_the_shorter_minimum_opens_the_switch_after_seven_seconds(tmp_path: Path) -> None:
+    env = _short(work_dir=tmp_path, min_green_s=SHORT_MIN_GREEN_S)
+    try:
+        env.reset(options={"demand_seed": TrainSeed(0)})
+        rows = [env.step(1)[0] for _ in range(7)]
+    finally:
+        env.close()
+    assert [row[MIN_GREEN] for row in rows] == [0.0] * 5 + [1.0] * 2
+    assert [row[IN_TRANSITION] for row in rows] == [0.0] * 6 + [1.0]
 
 
 def test_static_mode_matches_the_runner_and_writes_tripinfo(tmp_path: Path) -> None:
