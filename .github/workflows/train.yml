@@ -1,0 +1,65 @@
+name: Train
+
+# Trains networks with the scripts in simulator/, one machine per seed. See simulator/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: Which networks to train
+        type: choice
+        options: [turning, green10, green7, streets]
+      seeds:
+        description: Training seeds, separated by commas
+        default: "0,1,2,3,4"
+      short:
+        description: Only try the scripts (a few minutes, the networks are not useful)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    name: ${{ inputs.network }} seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(format('[{0}]', inputs.seeds)) }}
+    env:
+      NETWORK: ${{ inputs.network }}
+      SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install the locked environment
+        run: uv sync --frozen
+      - name: Shorten the training
+        if: inputs.short
+        run: printf '%s\n' PPO_ITERS=8 PPO_SECONDS=230400 ROUNDS=2 SLOW_ROUNDS=1 >> "$GITHUB_ENV"
+      - name: Train
+        timeout-minutes: 340 # GitHub stops a job after 6 hours. This leaves time to upload the files
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          case "$NETWORK" in
+            turning) uv run bash simulator/turning/train.sh "$SEED" ;;
+            green10) uv run bash simulator/straight/train.sh "$SEED" ;;
+            green7) GREEN=7 uv run bash simulator/straight/train.sh "$SEED" ;;
+            streets) # starts from the green10 network of the same seed
+              uv run bash simulator/straight/train.sh "$SEED"
+              uv run --with libsumo==1.29.0 bash simulator/streets/train.sh "$SEED" ;;
+          esac
+      - name: Show the end of each log
+        if: ${{ !cancelled() }}
+        run: tail -n 4 simulator/*/logs/*
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ inputs.network }}-seed-${{ matrix.seed }}
+          path: |
+            simulator/*/runs
+            simulator/*/logs
